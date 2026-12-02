@@ -67,8 +67,8 @@ struct PlayerSnapshot {
     CharacterId character_id;
     std::uint64_t input_sequence = 0;
     std::uint64_t input_tick = 0;
-    std::string interaction_target;
-    std::optional<DialogSnapshot> dialog;
+    std::string interaction_target{};
+    std::optional<DialogSnapshot> dialog{};
 };
 
 struct WorldDefinitions {
@@ -81,9 +81,9 @@ struct WorldDefinitions {
 struct WorldSnapshot {
     std::uint64_t ab = 0;
     std::uint64_t tick = 0;
-    std::vector<CharacterSnapshot> characters;
-    std::vector<Party> parties;
-    std::map<PlayerId, PlayerSnapshot> players;
+    std::vector<CharacterSnapshot> characters{};
+    std::vector<Party> parties{};
+    std::map<PlayerId, PlayerSnapshot> players{};
     std::shared_ptr<WorldDefinitions const> definitions;
 
     CharacterSnapshot const &character(CharacterId id) const;

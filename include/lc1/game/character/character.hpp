@@ -45,18 +45,18 @@ enum class CharacterStatus : std::uint8_t {
 
 // Construction values only; Character takes ownership and exposes gameplay operations.
 struct CharacterInit {
-    std::uint32_t keyid;
-    std::string name;
-    bool sex;
-    int age;
-    Party *party;
-    CharacterLevel level;
+    std::uint32_t keyid{};
+    std::string name{};
+    bool sex{};
+    int age{};
+    Party *party{};
+    CharacterLevel level{};
 
-    std::map<EquipmentType, Equipment *> equipment;
+    std::map<EquipmentType, Equipment *> equipment{};
     Weapon *main_hand = nullptr;
-    ModelConfig model;
+    ModelConfig model{};
 
-    std::optional<AnimationMotion> animation_motion;
+    std::optional<AnimationMotion> animation_motion{};
     float attack_animation_duration = 0; // Resolved from CPU animation data during world assembly.
     float health_lost = 0;
     float base_walk_speed = 4.5F;

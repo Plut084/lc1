@@ -19,17 +19,17 @@ struct CharacterIntent {
     glm::vec2 move{};
 
     // Absolute world yaw in degrees about +Y. std::nullopt keeps the current body yaw.
-    std::optional<float> body_yaw;
+    std::optional<float> body_yaw{};
 
     // Desired horizontal body direction in world space. Applied after body_yaw when both
     // are present. This expresses "face this target" without forcing a controller to
     // duplicate the yaw convention; a zero-length direction keeps the current yaw.
-    std::optional<glm::vec3> body_direction;
+    std::optional<glm::vec3> body_direction{};
 
     // Absolute look target relative to the body: x is yaw, y is pitch in degrees.
     // std::nullopt keeps the current look target. First person supplies an absolute
     // target every frame; third person only resets it when the view changes.
-    std::optional<glm::vec2> look;
+    std::optional<glm::vec2> look{};
 
     // Turn the body toward move. First person keeps the body aligned with the view and
     // therefore leaves this false; third person and AI turn toward movement.

@@ -22,7 +22,7 @@ struct AnimationChannel {
 };
 
 struct AnimationClip {
-    std::string name;
+    std::string name{};
     std::vector<AnimationChannel> channels;
 
     float duration() const;

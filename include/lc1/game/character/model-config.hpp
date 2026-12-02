@@ -30,9 +30,9 @@ struct ModelTransformConfig {
 
 struct ModelNodeConfig {
     std::string name;
-    rfl::DefaultVal<std::optional<std::size_t>> parent_index;
-    rfl::DefaultVal<std::optional<std::size_t>> mesh_index;
-    rfl::DefaultVal<ModelTransformConfig> transform;
+    rfl::DefaultVal<std::optional<std::size_t>> parent_index{};
+    rfl::DefaultVal<std::optional<std::size_t>> mesh_index{};
+    rfl::DefaultVal<ModelTransformConfig> transform{};
 
     bool operator==(ModelNodeConfig const &other) const;
 };

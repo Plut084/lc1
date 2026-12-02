@@ -231,6 +231,21 @@ call generators\conanrun.bat
 lc1.exe
 ```
 
+## Runtime logs
+
+The application defaults to Info. Log lines include a timestamp, level and thread ID.
+Set `SPDLOG_LEVEL=debug` for save records, AI/controller bindings, model loading and combat details:
+
+```sh
+cd build/linux-x86_64/Debug
+. ./generators/conanrun.sh
+SPDLOG_LEVEL=debug ./lc1 > lc1-debug.log 2>&1
+```
+
+Use `SPDLOG_LEVEL=info` for normal operation. Trace includes per-draw diagnostics and can be very noisy.
+Logs go to the console; shell redirection above retains a file. Runtime log ownership and event levels
+are described in [Code layout](docs/code-layout.md#runtime-logging).
+
 ## Tests and optional configuration
 
 `BUILD_TESTING` is enabled by default, so ordinary builds include CPU test

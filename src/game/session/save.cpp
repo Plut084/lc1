@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -145,6 +146,8 @@ std::vector<std::string> Save::slots(std::filesystem::path const &root)
 
 Save::Save(std::filesystem::path directory) : directory_{std::move(directory)}, session_{}
 {
+    auto const started = std::chrono::steady_clock::now();
+    spdlog::info("[save] loading {}", path_utf8(directory_));
     finish_save(directory_);
     read_factions();
     read_equipments();
@@ -154,6 +157,13 @@ Save::Save(std::filesystem::path directory) : directory_{std::move(directory)}, 
     read_session();
     continent_ = read_save_file_single<ContinentIdentity>(directory_, "continent.yaml");
     validate_references();
+    spdlog::info("[save] loaded {} continent={} players={} characters={} parties={} factions={} "
+                 "equipment={} weapons={} elapsed_ms={}",
+                 path_utf8(directory_), continent_.id, session_.players.size(), characters_.size(),
+                 parties_.size(), factions_.size(), equipments_.size(), weapons_.size(),
+                 std::chrono::duration_cast<std::chrono::milliseconds>(
+                     std::chrono::steady_clock::now() - started)
+                     .count());
 }
 
 Save::Save(std::filesystem::path directory, SerializedWorld const &world)
@@ -194,6 +204,8 @@ SerializedWorld Save::data() const
 
 void Save::write(std::filesystem::path const &directory, SerializedWorld const &world)
 {
+    auto const started = std::chrono::steady_clock::now();
+    spdlog::info("[save] writing {}", path_utf8(directory));
     Save const checked{directory, world};
     std::error_code error;
     std::filesystem::create_directories(directory, error);
@@ -228,7 +240,11 @@ void Save::write(std::filesystem::path const &directory, SerializedWorld const &
     if (error)
         fail("cannot publish save in {}: {}", path_utf8(directory), error.message());
     finish_save(directory);
-    spdlog::info("[save] saved to {}", path_utf8(directory));
+    spdlog::info("[save] saved {} characters={} players={} elapsed_ms={}", path_utf8(directory),
+                 data.characters.size(), data.session.players.size(),
+                 std::chrono::duration_cast<std::chrono::milliseconds>(
+                     std::chrono::steady_clock::now() - started)
+                     .count());
 }
 
 void Save::read_factions()
@@ -236,8 +252,8 @@ void Save::read_factions()
     for (auto const &record :
          read_save_file_sequence<SerializedFaction>(directory_, "factions.yaml")) {
         insert_unique(factions_, record, "faction");
-        spdlog::info("[save] {}: faction {} {} loaded", directory_.string(), record.keyid,
-                     record.name);
+        spdlog::debug("[save] {}: faction {} {} loaded", path_utf8(directory_), record.keyid,
+                      record.name);
     }
 }
 
@@ -246,8 +262,8 @@ void Save::read_equipments()
     for (auto const &record :
          read_save_file_sequence<SerializedEquipment>(directory_, "equipments.yaml")) {
         insert_unique(equipments_, record, "equipment");
-        spdlog::info("[save] {}: equipment {} {} loaded", directory_.string(), record.keyid,
-                     to_string(record.type));
+        spdlog::debug("[save] {}: equipment {} {} loaded", path_utf8(directory_), record.keyid,
+                      to_string(record.type));
     }
 }
 
@@ -256,7 +272,7 @@ void Save::read_weapons()
     for (auto const &record :
          read_save_file_sequence<SerializedWeapon>(directory_, "weapons.yaml")) {
         insert_unique(weapons_, record, "weapon");
-        spdlog::info("[save] {}: weapon {} loaded", directory_.string(), record.keyid);
+        spdlog::debug("[save] {}: weapon {} loaded", path_utf8(directory_), record.keyid);
     }
 }
 
@@ -265,8 +281,8 @@ void Save::read_parties()
     for (auto const &record :
          read_save_file_sequence<SerializedParty>(directory_, "parties.yaml")) {
         insert_unique(parties_, record, "party");
-        spdlog::info("[save] {}: party {} of faction {} loaded", directory_.string(), record.keyid,
-                     record.faction);
+        spdlog::debug("[save] {}: party {} of faction {} loaded", path_utf8(directory_),
+                      record.keyid, record.faction);
     }
 }
 
@@ -275,8 +291,8 @@ void Save::read_characters()
     for (auto const &record :
          read_save_file_sequence<SerializedCharacter>(directory_, "characters.yaml")) {
         insert_unique(characters_, record, "character");
-        spdlog::info("[save] {}: character {} {} loaded", directory_.string(), record.keyid,
-                     record.name);
+        spdlog::debug("[save] {}: character {} {} loaded", path_utf8(directory_), record.keyid,
+                      record.name);
     }
 }
 
@@ -305,8 +321,8 @@ void Save::read_session()
             fail("character {} has conflicting patrol routes", binding.character);
         route = binding.route;
     }
-    spdlog::info("[save] {}: {} player bindings, example {} loaded", directory_.string(),
-                 session_.players.size(), session_.example);
+    spdlog::debug("[save] {}: {} player bindings, example {} loaded", path_utf8(directory_),
+                  session_.players.size(), session_.example);
 }
 
 void Save::validate_references()

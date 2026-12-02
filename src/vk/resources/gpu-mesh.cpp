@@ -112,7 +112,7 @@ void GpuMesh::draw(vk::raii::CommandBuffer const &command_buffer,
 {
     command_buffer.bindVertexBuffers(0, *vertices_.raii(), vk::DeviceSize{0});
     command_buffer.bindIndexBuffer(*indices_.raii(), vk::DeviceSize{0}, index_type_);
-    spdlog::debug("[GpuMesh] drawing {} vertices, {} indices", vertex_count_, index_count_);
+    spdlog::trace("[GpuMesh] drawing {} vertices, {} indices", vertex_count_, index_count_);
     command_buffer.drawIndexed(index_count.value_or(index_count_), 1, 0, 0, 0);
 }
 

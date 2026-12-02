@@ -9,6 +9,8 @@
 #include "lc1/game/party/party.hpp"
 #include "lc1/game/resources/catalog.hpp"
 #include "lc1/game/world/interactable.hpp"
+#include <chrono>
+#include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <cmath>
@@ -41,6 +43,9 @@ GameWorld::GameWorld(Save const &save, std::filesystem::path const &dialog_catal
 
 void GameWorld::load(Save const &save)
 {
+    auto const started = std::chrono::steady_clock::now();
+    spdlog::info("[world] loading continent={} save={}", save.continent().id,
+                 save.directory().string());
     if (save.continent() != continent_.identity())
         fail("cannot load a different continent into an existing world");
     auto lookup = [this](CharacterId id) -> Character & { return character(id); };
@@ -83,6 +88,7 @@ void GameWorld::load(Save const &save)
         auto &controller =
             controllers_.emplace_back(std::make_unique<PlayerCharacterController>(player.controls));
         character->set_controller(controller.get());
+        spdlog::debug("[control] player={} character={} bound", binding.keyid, binding.character);
     }
     if (save.has_example()) {
         example_ = characters_.at(save.example()).get();
@@ -90,6 +96,7 @@ void GameWorld::load(Save const &save)
             auto &controller = controllers_.emplace_back(demo::make_example_controller(
                 continent_, dialogs_, lookup, controlled, example_->position()));
             example_->set_controller(controller.get());
+            spdlog::debug("[ai] character={} controller=demo", example_->id().value);
         }
     }
     for (auto const &[id, character] : characters_) {
@@ -98,11 +105,13 @@ void GameWorld::load(Save const &save)
                 binding != ambient_patrols_.end() && save.characters().at(id).patrol) {
                 auto &controller = controllers_.emplace_back(std::move(patrol_controllers.at(id)));
                 character->set_controller(controller.get());
+                spdlog::debug("[ai] character={} controller=patrol route={}", id, binding->second);
             }
             else {
                 auto &controller = controllers_.emplace_back(
                     std::make_unique<IdleAiCharacterController>(dialogs_, lookup));
                 character->set_controller(controller.get());
+                spdlog::debug("[ai] character={} controller=idle", id);
             }
         }
         character->set_interactable(
@@ -115,6 +124,11 @@ void GameWorld::load(Save const &save)
             party->command(this->character(*party->leader()), *character, state.companion_order);
         }
     }
+    spdlog::info("[world] ready continent={} characters={} players={} controllers={} elapsed_ms={}",
+                 continent_.identity().id, characters_.size(), players_.size(), controllers_.size(),
+                 std::chrono::duration_cast<std::chrono::milliseconds>(
+                     std::chrono::steady_clock::now() - started)
+                     .count());
 }
 
 void GameWorld::build_world(Save const &save)
@@ -237,6 +251,9 @@ Character &GameWorld::spawn_npc(std::uint32_t party_id, CharacterInit config, sc
     controllers_.push_back(std::move(controller));
     party.members_.push_back(npc.id());
     refresh_character_roster();
+    spdlog::info("[character] spawned id={} name={} party={} controller=idle position=({},{},{})",
+                 npc.id().value, npc.name(), party_id, pose.position.x, pose.position.y,
+                 pose.position.z);
     return npc;
 }
 
@@ -268,6 +285,7 @@ bool GameWorld::remove_npc(CharacterId id)
     ambient_patrols_.erase(id.value);
     characters_.erase(found);
     refresh_character_roster();
+    spdlog::info("[character] removed id={} party={}", id.value, party.keyid());
     return true;
 }
 
@@ -531,17 +549,26 @@ bool GameWorld::transfer_control(PlayerId id, CharacterId target)
     if (found == characters_.end() || found->second->dead() ||
         std::ranges::any_of(players_, [&](auto const &entry) {
             return entry.first != id && entry.second.character == found->second.get();
-        }))
+        })) {
+        spdlog::debug("[control] player={} target={} transfer rejected reason={}", id.value,
+                      target.value,
+                      found == characters_.end() ? "unknown-character"
+                      : found->second->dead()    ? "dead-character"
+                                                 : "controlled-by-another-player");
         return false;
+    }
     auto *next = found->second.get();
     if (next == player.character)
         return true;
+    auto const previous = player.character->id();
     auto *controller = player.character->controller();
     player.character->set_controller(nullptr);
     next->set_controller(controller);
     player.character = next;
     player.controls = {};
     player.interaction_target = nullptr;
+    spdlog::info("[control] player={} transferred from={} to={}", id.value, previous.value,
+                 target.value);
     return true;
 }
 

@@ -23,10 +23,11 @@
 
 所有任务检出时显式设置 `actions/checkout` 的 `lfs: false`，不下载 LFS 对象，
 仅保留指针文件。运行 CPU 测试的 Linux Clang、GCC 和 Windows MSVC 任务随后通过
-`git lfs pull --include=... --exclude=""` 只下载 `LiberationSans-Regular.ttf` 和
-`SourceHanSansCN-Regular.otf`，供 `font_layout` 测试使用。MinGW 不运行测试，不下载
+`git lfs pull --include=... --exclude=""` 下载 `LiberationSans-Regular.ttf`、
+`SourceHanSansCN-Regular.otf`，供 `font_layout` 测试使用，并下载 `villager.glb` 与
+`villager.motion.yaml`，供 `villager_activity` 检查真实模型的动画与巡逻。MinGW 不运行测试，不下载
 LFS 对象。Linux 下载命令通过单次 `safe.directory` 配置信任当前工作目录，
-因为 checkout 的临时 HOME 配置不会传递给后续容器步骤。Fedora 安装 `git-lfs`，Windows 使用预装版本；文档图片、模型和纹理均不下载。
+因为 checkout 的临时 HOME 配置不会传递给后续容器步骤。Fedora 安装 `git-lfs`，Windows 使用预装版本；其他模型、纹理和文档图片不下载。
 资源版本管理规则见[资源管理](resources.md#资源版本管理git-lfs)。
 
 所有任务都通过 Conan 安装依赖，构建完整程序与 Slang 着色器。
@@ -61,4 +62,4 @@ Slang 使用完整的 2026.18.3 官方发行包。Conan 包缓存按平台、工
 相同分支的新运行取消旧运行；矩阵设置 `fail-fast: false`，一组失败不会取消其他组。
 
 CPU 测试使用测试夹具、运行时配置或上面列出的测试字体，不创建窗口或 Vulkan 设备。
-`villager_activity` 使用固定的运动配置验证动画状态推进。CI 不启动游戏，也不执行需要真实 GPU 的渲染集成测试。
+`villager_activity` 从 seed save 建立临时存档，仅保留村民的模型配置，验证动画状态推进与巡逻。CI 不启动游戏，也不执行需要真实 GPU 的渲染集成测试。

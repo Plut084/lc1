@@ -51,10 +51,9 @@ flowchart TD
 两者共享的 `RenderTarget` 只是非拥有的输出 image view 与 extent，放在 `resources`；
 曝光和输出编码策略单独放在 `render/output-settings.hpp`。
 
-应用的帧录制回调创建当帧 `RenderGraph`。`Renderer::add_passes()` 接收 `RayQueryShadows`
-注册的四个阴影节点，再注册 HDR 光照、色调映射和 UI text，应用最后追加 ImGui overlay。
-离屏调用可用 `Renderer::record()` 创建并执行七个场景节点（包括 UI text）。图验证逻辑资源依赖并同步执行
-录制回调；图不拥有图片，也不接管 pass 内的 Vulkan 屏障或呈现层的 acquire／submit／present。
+应用的帧录制回调创建当帧 `RenderGraph`。`Renderer::add_passes()` 注册场景 pass，应用最后追加 ImGui overlay。
+离屏调用可用 `Renderer::record()` 创建并执行场景图。RenderGraph 按依赖录制 pass，并为供 fragment shader
+采样的 attachment 生成读取前的 barrier。FrameResources 持有这些 image，FrameLoop 负责 acquire／submit／present。
 回调随本次录制结束销毁，不在 Renderer 成员中保存帧槽、相机或目标的借用。
 资源版本、历史和验证约定见 [RenderGraph](render-graph.md)。
 
@@ -90,7 +89,7 @@ Vulkan 调用失败直接传播 `vk::SystemError`，保留具体异常类型与�
   `info.instance`、`info.device`、`info.pVulkanFunctions` 留空，由包装层从 raii dispatcher 填充。
 - Application 按 `src/vk/core/device.cpp` 的显式要求筛选设备，包括 BDA、maintenance5、
   ray-query/acceleration-structure/deferred-host-operations 扩展及所需 feature，检查 graphics、compute、
-  present 支持并排除 CPU 设备；VMA feature flags 与之保持一致。`--device <substring>` 选择 GPU，
+  present 支持并排除 CPU 设备；VMA feature flags 与之保持一致。启动配置的 `device_filter` 按名称子串筛选 GPU，
   启动日志输出名称、类型与驱动。不增加通用能力协商框架。
 - 构造顺序为 `VulkanLoader → Window → Instance → Surface → Device → Renderer → GameSession → FrameLoop`，
   逆序销毁；Application/GameSession 不可移动。Window 的首成员 `glfw_lifetime_` 保证构造失败时也终止 GLFW，

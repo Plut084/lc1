@@ -49,6 +49,7 @@ class FpsCamera;
 class Renderer {
   public:
     static constexpr vk::Format hdr_format = vk::Format::eR16G16B16A16Sfloat;
+    static constexpr std::uint32_t max_object_capacity = 65534;
 
     // Color/depth images are allocated lazily from the target extent in record.
     Renderer(Device const &device, std::vector<vk::Format> const &color_attachment_formats,
@@ -65,6 +66,10 @@ class Renderer {
     // while a scene asks for them, and the HDR chain keeps its single image.
     CloudSettings &cloud_settings();
     CloudSettings const &cloud_settings() const;
+
+    // Call between frames when replacing the rendered world. The first new frame starts
+    // fresh shadow and probe histories while reusing the renderer's GPU allocations.
+    void reset_history() noexcept;
 
     // Creates one frame slot with its own descriptor heap and buffer cache. The
     // caller decides how many sets to keep and when each is safe to reuse.
@@ -102,19 +107,19 @@ class Renderer {
     void ensure_attachments(FrameResources &resources, vk::Extent2D extent) const;
     void prepare_materials(FrameResources &resources, std::span<DrawItem const> draws);
     void record_hdr(CommandBuffer &commands, FrameResources &resources, vk::Extent2D extent,
-                    std::span<DrawItem const> draws, scene::FpsCamera const &camera,
-                    glm::vec3 sky_color, TextFrameInput const &text,
-                    std::span<scene::Particle const> particles,
-                    std::optional<scene::DistanceFog> const &fog, bool transparent_background);
+                    FrameScene const &scene, TextFrameInput const &text,
+                    vk::AttachmentStoreOp color_store, vk::AttachmentStoreOp depth_store,
+                    bool transparent_background);
     void record_particles(CommandBuffer &commands, FrameResources &resources,
                           scene::FpsCamera const &camera,
                           std::span<scene::Particle const> particles,
                           std::optional<scene::DistanceFog> const &fog);
-    void record_bloom(CommandBuffer &commands, FrameResources &resources, vk::Extent2D extent);
+    void record_bloom(CommandBuffer &commands, FrameResources &resources, vk::Extent2D extent,
+                      HeapIndex hdr_index);
     void record_screen_text(CommandBuffer &commands, FrameResources &resources,
                             RenderTarget const &target, TextFrameInput const &text);
     void tone_map(CommandBuffer &commands, FrameResources &resources, RenderTarget const &target,
-                  OutputSettings output) const;
+                  OutputSettings output, HeapIndex hdr_index) const;
 
     Device const *device_; // Non-owning, non-null; the device outlives this object.
     vk::Format color_format_;

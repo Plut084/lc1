@@ -84,8 +84,13 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     bool const keyboard_enabled = controls_enabled && !imgui_io.WantCaptureKeyboard;
     bool const mouse_enabled = controls_enabled && !imgui_io.WantCaptureMouse;
 
-    player_view_.update_view_mode(input_router_, keyboard_enabled,
-                                  snapshot_.player(connection_.player_id()).pose);
+    player_view_.update_view_mode(
+        {
+            .toggle_view = keyboard_enabled && input_router_.pressed(GameAction::ToggleCameraView),
+            .toggle_lock = keyboard_enabled && input_router_.pressed(GameAction::ToggleCameraLock),
+            .recenter_held = keyboard_enabled && input_router_.held(GameAction::RecenterCamera),
+        },
+        snapshot_.player(connection_.player_id()).pose);
     bool const keyboard_save_requested =
         keyboard_enabled && input_router_.pressed(GameAction::SaveGame);
 
@@ -146,9 +151,8 @@ void GameSession::update(float delta_seconds, InputState const &input_state,
     if (ui_actions.debug_flight_speed)
         debug_flight_speed_ = *ui_actions.debug_flight_speed;
     controls.debug_flight_speed = debug_flight_speed_;
-    controls.equipment = ui_actions.equipment;
     controls.proportions = ui_actions.proportions;
-    connection_.submit(std::move(controls));
+    connection_.submit(std::move(controls), ui_actions.equipment);
     if (ui_actions.control_target)
         connection_.transfer_control(*ui_actions.control_target);
     if (ui_actions.start)

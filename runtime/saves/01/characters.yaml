@@ -27,6 +27,29 @@
     material:
       metallic: 0.25
       roughness: 0.65
+  x: 0.717997
+  y: 0.0
+  z: 29.686089
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: false
+  companion_order: None
+  bag_capacity: 20000
+  bag:
+  - keyid: 1
+    quantity: 10
+  - keyid: 2
+    quantity: 2
+  - keyid: 3
+    quantity: 3
+  - keyid: 1005
+    quantity: 1
+  - keyid: 1006
+    quantity: 1
+  health_lost: 0.0
+  flashlight_on: false
+
 - keyid: 2
   name: yyx
   sex: true
@@ -53,6 +76,19 @@
     material:
       metallic: 0
       roughness: 0.8
+  x: 30.0
+  y: 0.6
+  z: 34.0
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: true
+  companion_order: None
+  bag_capacity: 20000
+  bag: []
+  health_lost: 0.0
+  flashlight_on: false
+
 - keyid: 3
   name: 北极星使者_彗
   sex: true
@@ -79,6 +115,19 @@
     material:
       metallic: 0
       roughness: 0.8
+  x: -1.074908
+  y: 0.0
+  z: 28.474581
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: false
+  companion_order: None
+  bag_capacity: 20000
+  bag: []
+  health_lost: 0.0
+  flashlight_on: false
+
 - keyid: 12
   name: 村民
   sex: true
@@ -90,6 +139,19 @@
   model:
     path: models/characters/runtime/villager.glb
     first_person_hidden_nodes: [head]
+  x: -3
+  y: 0
+  z: 34
+  body_yaw: 0
+  look_yaw: 0
+  look_pitch: 0
+  patrol: true
+  companion_order: None
+  bag_capacity: 10000
+  bag: []
+  health_lost: 0.0
+  flashlight_on: false
+
 - keyid: 4
   name: Blacksmith
   sex: false
@@ -115,6 +177,19 @@
     material:
       metallic: 0
       roughness: 0.8
+  x: 2.340244
+  y: 0.0
+  z: 35.765923
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: false
+  companion_order: None
+  bag_capacity: 20000
+  bag: []
+  health_lost: 0.0
+  flashlight_on: false
+
 - keyid: 5
   name: 乞丐
   sex: true
@@ -140,6 +215,19 @@
     material:
       metallic: 0
       roughness: 0.8
+  x: 0.799059
+  y: 0.0
+  z: 33.391876
+  body_yaw: 0.0
+  look_yaw: 0.0
+  look_pitch: 0.0
+  patrol: false
+  companion_order: None
+  bag_capacity: 20000
+  bag: []
+  health_lost: 0.0
+  flashlight_on: false
+
 - keyid: 6
   name: 集市摊贩
   sex: true
@@ -168,6 +256,19 @@
       base_color_texture: textures/remiel-swimsuit/base-color.png
       metallic: 0
       roughness: 0.8
+  x: 0
+  y: 0
+  z: 112
+  body_yaw: 0
+  look_yaw: 0
+  look_pitch: 0
+  patrol: true
+  companion_order: None
+  bag_capacity: 10000
+  bag: []
+  health_lost: 0.0
+  flashlight_on: false
+
 - keyid: 7
   name: 作坊学徒
   sex: false
@@ -195,6 +296,17 @@
       base_color_texture: textures/western-yone/base-color.png
       metallic: 0
       roughness: 0.8
+  x: -13
+  y: 0
+  z: 110
+  body_yaw: 0
+  look_yaw: 0
+  look_pitch: 0
+  patrol: true
+  companion_order: None
+  bag_capacity: 10000
+  bag: []
+
 - keyid: 8
   name: 村中行人
   sex: true
@@ -222,6 +334,17 @@
       base_color_texture: textures/yone/base-color.png
       metallic: 0
       roughness: 0.8
+  x: 10
+  y: 0
+  z: 125
+  body_yaw: 0
+  look_yaw: 0
+  look_pitch: 0
+  patrol: true
+  companion_order: None
+  bag_capacity: 10000
+  bag: []
+
 - keyid: 10
   name: 巨人旅者·蕾米
   sex: true
@@ -259,6 +382,17 @@
       base_color_texture: textures/remiel-swimsuit/base-color.png
       metallic: 0.0
       roughness: 1.0
+  x: -18
+  y: 0
+  z: 72
+  body_yaw: 0
+  look_yaw: 0
+  look_pitch: 0
+  patrol: true
+  companion_order: None
+  bag_capacity: 10000
+  bag: []
+
 - keyid: 9
   name: 敲钟人
   sex: true
@@ -286,6 +420,17 @@
       base_color_texture: textures/winterblessed-hwei/base-color.png
       metallic: 0
       roughness: 0.8
+  x: -8
+  y: 0
+  z: 183
+  body_yaw: 0
+  look_yaw: 0
+  look_pitch: 0
+  patrol: true
+  companion_order: None
+  bag_capacity: 10000
+  bag: []
+
 - keyid: 11
   name: 心月狐
   sex: true
@@ -318,3 +463,13 @@
       base_color_texture: textures/xinyuehu/base-color.png
       metallic: 0
       roughness: 0.8
+  x: 2
+  y: 0
+  z: 100
+  body_yaw: 0
+  look_yaw: 0
+  look_pitch: 0
+  patrol: true
+  companion_order: None
+  bag_capacity: 10000
+  bag: []

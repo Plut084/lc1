@@ -9,9 +9,9 @@
 #include <imgui_freetype.h>
 #include <imgui_impl_vulkan.h>
 
-#include "lc1/game/character/ai-character-controller.hpp"
 #include "lc1/game/character/character-model.hpp"
 #include "lc1/game/character/character.hpp"
+#include "lc1/game/debug/demo-ai-character-controller.hpp"
 #include "lc1/game/debug/pbr-showcase.hpp"
 #include "lc1/game/physics/world-collision.hpp"
 #include "lc1/game/player/player-view.hpp"
@@ -29,9 +29,10 @@
 #include "lc1/scene/model.hpp"
 #include "lc1/vk/render/graphics-shaders.hpp"
 #include "lc1/vk/render/graphics-state.hpp"
+#include "lc1/vk/render/render-graph.hpp"
 #include "lc1/vk/render/renderer.hpp"
 
-#include "lc1/game/camera/map-camera-controller.hpp"
+#include "lc1/game/camera/oblique-camera-controller.hpp"
 #include "lc1/game/continent/view.hpp"
 
 #include "lc1/platform/window.hpp"
@@ -318,9 +319,141 @@ void ddgi_candidate_tests(lc1::Device const &device, lc1::FrameResources &frame)
               << " ms, max RGB error " << maximum_error << std::endl;
 }
 
+void ddgi_surface_test(lc1::Device const &device)
+{
+    lc1::Renderer renderer{device, {vk::Format::eR8G8B8A8Unorm}, vk::SampleCountFlagBits::e1};
+    constexpr vk::Extent2D extent{33, 29};
+    // The lower corner of the octahedral map is a legitimate normal encoded as exactly zero.
+    constexpr glm::vec3 normal{-0.00001F, -0.00001F, -1.0F};
+    std::array const vertices{lc1::Vertex{.position = {-1, -1, 0}, .normal = normal, .uv = {}},
+                              lc1::Vertex{.position = {1, -1, 0}, .normal = normal, .uv = {}},
+                              lc1::Vertex{.position = {0, 1, 0}, .normal = normal, .uv = {}}};
+    std::array<std::uint32_t, 3> const indices{0, 1, 2};
+    lc1::scene::GpuModel triangle{lc1::GpuMesh{device, std::span<lc1::Vertex const>{vertices},
+                                               std::span<std::uint32_t const>{indices}}};
+    lc1::MaterialInfo material;
+    lc1::scene::Scene scene;
+    scene.add_model({.model = &triangle, .material = &material, .casts_shadow = false});
+    scene.set_diffuse_gi(lc1::scene::DiffuseGi{.sky_radiance = {0.1F, 0.1F, 0.1F}});
+    lc1::scene::FpsCamera camera;
+    camera.set_position({0, 0, 3});
+    camera.look_at({0, 0, 0});
+    auto frame = renderer.make_frame_resources(1);
+    capture(device, renderer, frame, camera, scene, extent);
+
+    // Give only the test slot transfer access. The normal passes update its descriptors.
+    std::array slots{&frame.shadow.visibility, &frame.scene_surface, &frame.ddgi_resolved};
+    for (auto *slot : slots) {
+        auto const format = slot->value().format();
+        auto const size = slot->value().extent();
+        slot->emplace(device, format, size, 1, vk::SampleCountFlagBits::e1,
+                      vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled |
+                          vk::ImageUsageFlagBits::eTransferSrc,
+                      vk::ImageAspectFlagBits::eColor);
+    }
+    auto const half = frame.ddgi_resolved->extent();
+    std::vector<glm::uvec4> raw(extent.width * extent.height);
+    std::vector<glm::vec4> surfaces(raw.size()), resolved(half.width * half.height);
+    auto const full_bytes = raw.size() * sizeof(raw.front());
+    auto const half_bytes = resolved.size() * sizeof(resolved.front());
+    auto readback = device.allocator().createBuffer(
+        {.size = full_bytes * 2 + half_bytes, .usage = vk::BufferUsageFlagBits::eTransferDst},
+        {.flags = vma::AllocationCreateFlagBits::eHostAccessRandom,
+         .usage = vma::MemoryUsage::eAuto});
+    lc1::GpuImage output{device,
+                         vk::Format::eR8G8B8A8Unorm,
+                         extent,
+                         1,
+                         vk::SampleCountFlagBits::e1,
+                         vk::ImageUsageFlagBits::eColorAttachment,
+                         vk::ImageAspectFlagBits::eColor};
+    lc1::RenderGraph graph;
+    renderer.add_passes(graph, frame, {&output.view(), extent}, scene, camera);
+    // Reading raw visibility forces this comparison (and DDGI) before the in-place spatial filter.
+    graph.add_pass(
+        "Compare receiver and DDGI coverage",
+        {"shadow.raw_visibility", "scene.surface", "ddgi.irradiance"}, {},
+        [&](lc1::CommandBuffer &wrapped) {
+            auto const &cmd = wrapped.raii();
+            vk::DeviceSize offset = 0;
+            for (auto *slot : slots) {
+                auto const &image = slot->value();
+                auto const size = image.extent();
+                image.transition_layout(cmd, vk::ImageLayout::eShaderReadOnlyOptimal,
+                                        vk::ImageLayout::eTransferSrcOptimal,
+                                        vk::PipelineStageFlagBits2::eColorAttachmentOutput |
+                                            vk::PipelineStageFlagBits2::eFragmentShader,
+                                        vk::AccessFlagBits2::eColorAttachmentWrite |
+                                            vk::AccessFlagBits2::eShaderSampledRead,
+                                        vk::PipelineStageFlagBits2::eCopy,
+                                        vk::AccessFlagBits2::eTransferRead);
+                cmd.copyImageToBuffer(
+                    *image.raii(), vk::ImageLayout::eTransferSrcOptimal, *readback,
+                    vk::BufferImageCopy{
+                        .bufferOffset = offset,
+                        .imageSubresource = {.aspectMask = vk::ImageAspectFlagBits::eColor,
+                                             .layerCount = 1},
+                        .imageExtent = {size.width, size.height, 1}});
+                image.transition_layout(
+                    cmd, vk::ImageLayout::eTransferSrcOptimal,
+                    vk::ImageLayout::eShaderReadOnlyOptimal, vk::PipelineStageFlagBits2::eCopy,
+                    vk::AccessFlagBits2::eTransferRead, vk::PipelineStageFlagBits2::eFragmentShader,
+                    vk::AccessFlagBits2::eShaderSampledRead);
+                offset += size.width * size.height * sizeof(glm::vec4);
+            }
+        });
+    if (auto compiled = graph.compile(); !compiled)
+        throw std::runtime_error(compiled.error());
+    lc1::one_time_submit(device, [&](lc1::CommandBuffer &wrapped) {
+        output.transition_layout(wrapped.raii(), vk::ImageLayout::eUndefined,
+                                 vk::ImageLayout::eColorAttachmentOptimal,
+                                 vk::PipelineStageFlagBits2::eNone, {},
+                                 vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+                                 vk::AccessFlagBits2::eColorAttachmentWrite);
+        graph.execute(wrapped);
+        vk::MemoryBarrier2 const host{.srcStageMask = vk::PipelineStageFlagBits2::eCopy,
+                                      .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
+                                      .dstStageMask = vk::PipelineStageFlagBits2::eHost,
+                                      .dstAccessMask = vk::AccessFlagBits2::eHostRead};
+        wrapped.raii().pipelineBarrier2(vk::DependencyInfo{}.setMemoryBarriers(host));
+    });
+    readback.getAllocation().copyToMemory(0, raw.data(), full_bytes);
+    readback.getAllocation().copyToMemory(full_bytes, surfaces.data(), full_bytes);
+    readback.getAllocation().copyToMemory(full_bytes * 2, resolved.data(), half_bytes);
+    std::size_t covered = 0;
+    for (std::uint32_t y = 0; y < half.height; ++y)
+        for (std::uint32_t x = 0; x < half.width; ++x) {
+            auto const source = (2 * y) * extent.width + 2 * x;
+            auto const &light = resolved[y * half.width + x];
+            if ((raw[source].z >> 16) != 0) {
+                if (surfaces[source].w != 0 || light.a != 1 || !(light.r > 0))
+                    throw std::runtime_error(std::format("DDGI receiver ({}, {}): packed normal "
+                                                         "{}, resolved alpha {}, irradiance {}",
+                                                         x, y, surfaces[source].w, light.a,
+                                                         light.r));
+                ++covered;
+            }
+            else {
+                check(surfaces[source].w < 0 && light == glm::vec4{0},
+                      "an uncovered sample must have no resolved irradiance");
+            }
+        }
+    check(covered > 0 && covered < resolved.size(), "coverage fixture needs both geometry and sky");
+
+    scene.set_diffuse_gi(std::nullopt);
+    lc1::RenderGraph disabled;
+    renderer.add_passes(disabled, frame, {&output.view(), extent}, scene, camera);
+    disabled.add_pass("Read disabled GI", {"ddgi.irradiance"}, {}, [](lc1::CommandBuffer &) {});
+    auto missing = disabled.compile();
+    check(!missing && missing.error().contains("ddgi.irradiance") &&
+              missing.error().contains("no producing pass"),
+          "a slot with cached irradiance must not publish it when DDGI is disabled");
+}
+
 void ddgi_tests(lc1::Device const &device)
 {
     lc1::Renderer renderer{device, {vk::Format::eR8G8B8A8Unorm}, vk::SampleCountFlagBits::e1};
+    ddgi_surface_test(device);
     std::array frames{renderer.make_frame_resources(4), renderer.make_frame_resources(4)};
     lc1::scene::FpsCamera camera;
     camera.set_position({0, 0, 4});
@@ -350,11 +483,19 @@ void ddgi_tests(lc1::Device const &device)
             .center();
     };
     near(render().r, 0, "DDGI disabled has no ambient floor");
+    // Loading another world replaces its frame slots while keeping this renderer and camera.
+    {
+        lc1::scene::Scene dark_world;
+        dark_world.set_diffuse_gi(lc1::scene::DiffuseGi{});
+        auto old_slot = renderer.make_frame_resources(0);
+        capture(device, renderer, old_slot, camera, dark_world, {.width = 33, .height = 33});
+    }
+    renderer.reset_history();
     scene.set_diffuse_gi(lc1::scene::DiffuseGi{.sky_radiance = {0.08F, 0.04F, 0.02F}});
     auto sky = render();
     // Uniform sky has irradiance pi*L on a fully exposed normal. The diffuse
     // receiver reflects albedo*L; tolerate the finite 64-ray/probe estimate.
-    near(sky.r, 0.04F, "DDGI uniform sky energy", 0.008F);
+    near(sky.r, 0.04F, "first frame of a new world uses its own sky irradiance", 0.008F);
     near(sky.g, 0.02F, "DDGI sky RGB", 0.004F);
     near(sky.b, 0.01F, "DDGI sky RGB", 0.002F);
     for (int i = 0; i < 12; ++i)
@@ -412,6 +553,17 @@ void ddgi_tests(lc1::Device const &device)
     auto bounced = render();
     check(bounced.r > 0.2F, "DDGI transfers offscreen emitter light to a diffuse receiver");
     near(bounced.g, 0, "DDGI emission bounce preserves color", 0.002F);
+    // No sky or other emitter: the same offscreen mesh only contributes while in the TLAS.
+    emitter->casts_shadow = false;
+    scene.set_diffuse_gi(std::nullopt);
+    render();
+    scene.set_diffuse_gi(lc1::scene::DiffuseGi{.emissive_lighting = true});
+    near(render().r, 0, "DDGI excludes emissive geometry removed from the shared ray scene");
+    emitter->casts_shadow = true;
+    scene.set_diffuse_gi(std::nullopt);
+    render();
+    scene.set_diffuse_gi(lc1::scene::DiffuseGi{.emissive_lighting = true});
+    near(render().r, bounced.r, "rejoining the TLAS restores the offscreen emission", 0.005F);
     // A static one-metre LED must not blink when the camera and scene are fixed.
     emitter->world_transform = glm::translate(glm::mat4{1}, glm::vec3{0, 0, 5}) * facing_receiver *
                                glm::scale(glm::mat4{1}, glm::vec3{0.025F});
@@ -512,7 +664,8 @@ void ddgi_tests(lc1::Device const &device)
     scene.set_diffuse_gi(lc1::scene::DiffuseGi{.emissive_lighting = true});
     near(render().r, 0, "DDGI re-enable initializes a black unlit scene");
     device.wait_idle();
-    std::cout << "DDGI sky, emission bounce, occlusion, scrolling and frame slots passed\n";
+    std::cout << "DDGI sky, emission bounce, occlusion, scrolling, frame slots and surface "
+                 "coverage passed\n";
 }
 
 void material_tests(lc1::Device const &device, vk::SampleCountFlagBits samples)
@@ -879,6 +1032,22 @@ void model_animation_test(lc1::Device const &device)
     near(render(other).center().r, 2, "shared model instance keeps its own pose on the GPU");
     body->pose.play_animation(0, false);
     near(render(instance).center().r, 2, "restarting animation restores rendered geometry");
+}
+
+void check_weapon_mount(lc1::scene::SceneModel const &weapon,
+                        lc1::scene::SceneModel const &character, std::size_t mount)
+{
+    auto const hand = character.node_world_matrix(mount)[3];
+    auto const rotation =
+        glm::mat3{character.world_transform} * glm::mat3_cast(character.pose.node_rotation(mount));
+    for (int axis = 0; axis < 3; ++axis) {
+        near(weapon.world_transform[3][axis], hand[axis], "weapon follows hand position");
+        near(glm::length(glm::vec3{weapon.world_transform[axis]}), 1,
+             "mount preserves weapon size");
+        for (int row = 0; row < 3; ++row)
+            near(weapon.world_transform[axis][row], rotation[axis][row],
+                 "weapon follows hand rotation");
+    }
 }
 
 void save_capture(Capture const &result, char const *path)
@@ -1312,16 +1481,20 @@ void player_models_test(lc1::Device const &device)
             check(rumble_pose.playback().has_value(), "Rumble has active animation playback");
             return rumble_pose.model().animations()[rumble_pose.playback()->animation].name;
         };
-        rumble_state.pose.world_transform.position.x += 0.2F;
+        rumble_state.moving = true;
         presentation.update(0.1F, {});
         check(clip_name() == "Run_Base", "movement selects Rumble run clip");
         presentation.update(0.1F, {});
+        check(clip_name() == "Run_Base", "rendering the same moving snapshot keeps the run clip");
+        rumble_state.moving = false;
+        presentation.update(0.1F, {});
         check(clip_name() == "Idle1_Base", "stopping returns Rumble to idle");
         ++rumble_state.attack_sequence;
+        rumble_state.attack_progress = 0;
         presentation.update(0.1F, {});
         check(clip_name() == "Rumble_Skin03_Attack1.anm",
               "accepted attack animates the Rumble body");
-        presentation.update(2.0F, {});
+        rumble_state.attack_progress = 1;
         presentation.update(0, {});
         check(clip_name() == "Idle1_Base", "finished body action returns to idle");
         rumble_state.dead = true;
@@ -1385,23 +1558,34 @@ void player_models_test(lc1::Device const &device)
             check(pose.playback() && pose.playback()->time == 0,
                   "accepted attack snapshot starts player and NPC weapon animations");
             presentation.update(0.1F, {});
-            apply_character_intent(*bearer, 0, world.continent(), {});
-            state = lc1::capture_world(world);
-            presentation.update(0, {});
-            check(pose.playback()->time > 0.09F,
-                  "an empty intent does not restart the weapon animation");
-            apply_character_intent(*bearer, 0, world.continent(), swing_intent);
-            state = lc1::capture_world(world);
-            presentation.update(0, {});
-            check(pose.playback()->time > 0.09F,
-                  "continuous swing requests cannot restart an attack during cooldown");
-            apply_character_intent(*bearer, 2.0F, world.continent(), {});
-            apply_character_intent(*bearer, 0, world.continent(), swing_intent);
-            state = lc1::capture_world(world);
-            presentation.update(0, {});
             check(pose.playback()->time == 0,
-                  "cooldown expires even without requests and allows the next swing");
-            lc1::AiCharacterController ai{
+                  "rendering the same attack snapshot preserves weapon phase");
+            apply_character_intent(*bearer, 0.1F, world.continent(), {});
+            state = lc1::capture_world(world);
+            presentation.update(0, {});
+            auto const clip_duration =
+                pose.model().animations()[pose.playback()->animation].duration();
+            auto const phase = bearer->attack_progress();
+            check(phase > 0 && phase < 1,
+                  "the simulation advances the swing after an empty intent");
+            near(pose.playback()->time, phase * clip_duration,
+                 "weapon follows the advancing attack phase");
+            apply_character_intent(*bearer, 0, world.continent(), swing_intent);
+            state = lc1::capture_world(world);
+            presentation.update(0, {});
+            near(pose.playback()->time, phase * clip_duration,
+                 "continuous swing requests cannot restart an attack during cooldown");
+            auto const recovery =
+                std::max({lc1::combat::cooldown, bearer->config().attack_animation_duration,
+                          weapon->property().attack_duration});
+            apply_character_intent(*bearer, recovery, world.continent(), {});
+            auto const sequence = bearer->attack_sequence();
+            apply_character_intent(*bearer, 0, world.continent(), swing_intent);
+            state = lc1::capture_world(world);
+            presentation.update(0, {});
+            check(bearer->attack_sequence() == sequence + 1 && pose.playback()->time == 0,
+                  "after recovery an accepted swing starts its weapon animation at zero");
+            lc1::DemoAiCharacterController ai{
                 world.dialogs(),
                 [&world](lc1::CharacterId id) -> lc1::Character & { return world.character(id); },
                 std::array{bearer}, std::vector<lc1::Waypoint>{{.position = bearer->position()}}};
@@ -1413,9 +1597,10 @@ void player_models_test(lc1::Device const &device)
                 state = lc1::capture_world(world);
                 presentation.update(0.02F, {});
             }
-            check(pose.playback()->time > 0.19F,
-                  "AI requests let the weapon advance through the visible part of the swing");
-            apply_character_intent(*bearer, 2.0F, world.continent(), swing_intent);
+            check(bearer->attack_progress() > phase, "repeated AI requests let the swing progress");
+            near(pose.playback()->time, bearer->attack_progress() * clip_duration,
+                 "AI weapon follows the advancing attack phase");
+            apply_character_intent(*bearer, recovery, world.continent(), {});
         }
         apply_character_intent(world.player(lc1::PlayerId{1}), 0, world.continent(), {.nod = true});
         state = lc1::capture_world(world);
@@ -1439,12 +1624,7 @@ void player_models_test(lc1::Device const &device)
             auto const mount = *presentation.character_model(bearer->config().keyid)
                                     .model->definition()
                                     .find_node(bearer->config().model.weapon_mount.value());
-            auto const expected =
-                presentation.character_model(bearer->config().keyid).node_world_matrix(mount);
-            for (int column = 0; column < 4; ++column)
-                for (int row = 0; row < 4; ++row)
-                    near(model->world_transform[column][row], expected[column][row],
-                         "every weapon follows its bearer's current mount");
+            check_weapon_mount(*model, presentation.character_model(bearer->config().keyid), mount);
         }
         check(weapon_models.size() == 4, "default player and all three armed NPCs display weapons");
         check(weapon_models[1]->model == weapon_models[2]->model,
@@ -1475,7 +1655,8 @@ void player_models_test(lc1::Device const &device)
                     armed.output[pixel + 1] != unarmed.output[pixel + 1] ||
                     armed.output[pixel + 2] != unarmed.output[pixel + 2])
                     ++changed;
-            check(changed > 100, "each NPC weapon visibly changes its rendered image");
+            check(changed > 100, std::format("character {} weapon {} changes only {} pixels",
+                                             bearer->id().value, weapon->keyid(), changed));
             save_capture(
                 armed,
                 std::format("artifacts/character-{}-weapon.ppm", bearer->config().keyid).c_str());
@@ -1530,18 +1711,34 @@ void player_models_test(lc1::Device const &device)
                 corpse.output[pixel + 2] != standing.output[pixel + 2])
                 ++reaction_pixels;
         check(reaction_pixels > 100, "production death state visibly leaves a fallen character");
-        auto const fallen = presentation.character_model(victim.id().value).world_transform;
+        auto const &fallen = presentation.character_model(victim.id().value);
+        auto const transform = fallen.world_transform;
+        auto const &definition = fallen.pose.model();
+        auto const death = definition.find_animatinon(
+            victim.config().model.animation_name(lc1::CharacterAnimation::Death));
+        if (death) {
+            auto const duration = definition.animations()[*death].duration();
+            presentation.update(duration + 1, {});
+            auto const playback = fallen.pose.playback();
+            check(playback && playback->animation == *death && !playback->looping &&
+                      playback->time == duration,
+                  "the death animation ends on its final frame");
+        }
+        else
+            check(!fallen.pose.playback(), "procedural death stops idle and nod animations");
+        auto const pose = fallen.pose.model_matrices();
         presentation.update(1, {});
-        check(fallen == presentation.character_model(victim.id().value).world_transform &&
-                  !presentation.character_model(victim.id().value).pose.playback(),
-              "death holds the fallen pose and stops idle and nod animations");
+        check(transform == fallen.world_transform && pose == fallen.pose.model_matrices(),
+              "the fallen character holds its final pose");
         camera.set_position(world.player(lc1::PlayerId{1}).position() + glm::vec3{3, 2.5F, -4});
         camera.look_at(world.player(lc1::PlayerId{1}).position() + glm::vec3{0.1F, 1, -0.3F});
         capture(device, renderer, configured_frame, camera, presentation.scene(),
                 {.width = 800, .height = 600});
         device.wait_idle();
     }
-    std::filesystem::remove(slot / "checkpoint.yaml");
+    for (auto const name :
+         {"factions", "equipments", "weapons", "parties", "characters", "session", "continent"})
+        std::filesystem::remove(slot / (std::string{name} + ".yaml"));
     std::filesystem::remove(slot);
 }
 
@@ -1838,22 +2035,32 @@ void first_person_test(lc1::Device const &device)
         auto const concealed = presentation.scene().draws();
         check(complete.size() == concealed.size() && presentation.object_capacity() == capacity,
               "first person retains complete scene and frame capacity");
-        std::size_t reduced = 0;
-        std::size_t hidden = 0;
+        lc1::scene::Scene observer;
+        observer.add_model(presentation.character_model(actor.keyid));
+        auto const body = observer.draws();
+        auto const masked = [](auto const &draw) { return draw.view_index_count.has_value(); };
+        auto const hidden = [](auto const &draw) { return draw.view_index_count == 0; };
+        auto const head = actor.equipment.find(lc1::EquipmentType::Head);
+        int const helmet =
+            head != actor.equipment.end() && head->second == lc1::game::iron_helmet.keyid;
         for (auto const &draw : concealed) {
-            if (!draw.view_index_count)
-                continue;
-            check(draw.casts_shadow,
-                  "view-hidden geometry still casts shadows and contributes to GI");
-            if (*draw.view_index_count == 0)
-                ++hidden;
-            else if (*draw.view_index_count < draw.mesh->triangle_count() * 3)
-                ++reduced;
+            if (masked(draw))
+                check(draw.casts_shadow,
+                      "view-hidden geometry still casts shadows and contributes to GI");
         }
-        check(reduced > 0,
+        check(std::ranges::any_of(body,
+                                  [](auto const &draw) {
+                                      return draw.view_index_count &&
+                                             *draw.view_index_count <
+                                                 draw.mesh->triangle_count() * 3;
+                                  }) &&
+                  !std::ranges::all_of(body, hidden),
               "each imported character hides head triangles and retains body triangles");
-        check(hidden <= 1,
-              "only the observer helmet is fully hidden, other characters stay visible");
+        check(std::ranges::count_if(concealed, masked) ==
+                      std::ranges::count_if(body, masked) + helmet &&
+                  std::ranges::count_if(concealed, hidden) ==
+                      std::ranges::count_if(body, hidden) + helmet,
+              "only the observer's head geometry and equipped helmet are masked");
         lc1::scene::FpsCamera camera;
         camera.set_zfar(12800);
         camera.set_aspect_ratio(4.0F / 3.0F);
@@ -1893,7 +2100,7 @@ void torch_test(lc1::Device const &device)
     auto const ambient_particles = presentation.scene().particles().size();
     auto &player = state.characters.front();
     auto const original = player.main_hand;
-    player.main_hand = *world.weapons().at(1006);
+    player.main_hand = lc1::game::torch.keyid;
     presentation.update(0, {});
     check(presentation.object_capacity() == capacity &&
               presentation.scene().draws().size() == unlit_draws &&
@@ -1948,7 +2155,7 @@ void torch_test(lc1::Device const &device)
           "switching away from the torch extinguishes it");
     check(presentation.scene().particles().size() == extinguished_particles,
           "ambient furnace particles persist unchanged without elapsed time");
-    player.main_hand = *world.weapons().at(1005);
+    player.main_hand = lc1::game::flashlight.keyid;
     player.flashlight_on = true;
     presentation.update(0, {});
     auto const flashlight_lights = presentation.scene().lights();
@@ -2008,7 +2215,9 @@ void fog_test(lc1::Device const &device, vk::SampleCountFlagBits samples)
 
 void village_test(lc1::Device const &device)
 {
-    lc1::GameWorld world{lc1::Save{"runtime/saves/01"}, "runtime/dialogs/catalog.yaml"};
+    auto const save_template =
+        std::filesystem::path{__FILE__}.parent_path().parent_path() / "runtime/saves/01";
+    lc1::GameWorld world{lc1::Save{save_template}, "runtime/dialogs/catalog.yaml"};
     auto state = lc1::capture_world(world);
     auto &player = state.characters.front();
     player.pose.world_transform.position = {-5, 0, 103};
@@ -2060,9 +2269,9 @@ void village_test(lc1::Device const &device)
             auto const &body = presentation.character_model(villager->keyid);
             auto const grip = *body.pose.model().find_node(villager->model.weapon_mount.value());
             auto const *sword = presentation.weapon_model(villager->keyid);
-            check(sword && !sword->pose.playback() &&
-                      sword->world_transform == body.node_world_matrix(grip),
-                  "villager Slash drives the sword directly through the hand mount");
+            check(sword && !sword->pose.playback(),
+                  "villager Slash drives the sword from the hand animation");
+            check_weapon_mount(*sword, body, grip);
         }
     }
     villager->timed_animation = lc1::TimedCharacterAnimation{};
@@ -2100,6 +2309,27 @@ void village_test(lc1::Device const &device)
               "scene binds each villager mesh to its authored material");
     }
     check(distinct_colors && preserved_normal, "villager uses multiple GLB textures");
+    auto const *existing_model = &presentation.character_model(villager->keyid);
+    auto entrant = *villager;
+    ++entrant.keyid;
+    while (std::ranges::any_of(state.characters,
+                               [&](auto const &entry) { return entry.keyid == entrant.keyid; }))
+        ++entrant.keyid;
+    auto const entrant_id = entrant.keyid;
+    auto const insert_at =
+        std::ranges::lower_bound(state.characters, entrant_id, {}, &lc1::CharacterSnapshot::keyid);
+    state.characters.insert(insert_at, std::move(entrant));
+    auto const initial_capacity = presentation.object_capacity();
+    presentation.update(0, {});
+    check(&presentation.character_model(12) == existing_model &&
+              &presentation.character_model(entrant_id) != existing_model &&
+              presentation.object_capacity() > initial_capacity,
+          "new roster entry creates an instance and preserves existing instances");
+    std::erase_if(state.characters, [&](auto const &entry) { return entry.keyid == entrant_id; });
+    presentation.update(0, {});
+    check(presentation.object_capacity() == initial_capacity,
+          "departed NPC releases its draw placements");
+    rejects([&] { presentation.character_model(entrant_id); }, "departed NPC instance is gone");
     lc1::Renderer renderer{device, {vk::Format::eR8G8B8A8Unorm}, vk::SampleCountFlagBits::e1};
     auto frame = renderer.make_frame_resources(presentation.object_capacity());
     lc1::scene::FpsCamera camera;
@@ -2115,6 +2345,12 @@ void village_test(lc1::Device const &device)
         camera.look_at(view == 0   ? glm::vec3{-9, 4, 120}
                        : view == 1 ? glm::vec3{-2, 2, 133}
                                    : glm::vec3{-23, 1.5F, 110});
+        auto const camera_draws = presentation.scene().draws(camera.view_projection_matrix());
+        check(camera_draws.size() == presentation.scene().draws().size() &&
+                  std::ranges::any_of(
+                      camera_draws,
+                      [](auto const &draw) { return draw.outside_view && draw.casts_shadow; }),
+              "off-camera terrain skips rasterization and retains shadow geometry");
         presentation.update_listener(camera);
         Capture image;
         double gpu_ms = 0;
@@ -2161,7 +2397,7 @@ void showcase_test(lc1::Device const &device)
     auto frame = renderer.make_frame_resources(static_cast<std::uint32_t>(draws.size()));
     lc1::scene::FpsCamera camera;
     camera.set_zfar(800);
-    lc1::MapCameraController camera_controller{continent.spawn()};
+    lc1::ObliqueCameraController camera_controller{continent.spawn()};
     camera_controller.apply(camera);
     std::vector lights{lc1::scene::to_light(
         lc1::scene::DirectionalLight{.base = {.color = {1, 0.95F, 0.9F}, .intensity = 0.3F},
@@ -2298,7 +2534,7 @@ void showcase_test(lc1::Device const &device)
                                     {.width = 1200, .height = 800}, {}, vk::Format::eR8G8B8A8Srgb);
     check(overview.output != unlettered.output, "panel lettering is missing from the scene");
     save(overview, "artifacts/pbr-showcase.ppm");
-    check(frame.ray_query.built_instances.size() ==
+    check(frame.ray_scene.draw_indices().size() ==
               static_cast<std::size_t>(std::ranges::count_if(
                   draws, [](auto const &draw) { return draw.visible && draw.casts_shadow; })),
           "printed exhibit labels must not cast duplicate shadows");
@@ -2337,17 +2573,18 @@ int main(int argc, char **argv)
         bool const first_person_only = argc == 2 && std::string_view{argv[1]} == "--first-person";
         bool const particles_only = argc == 2 && std::string_view{argv[1]} == "--particles";
         bool const torch_only = argc == 2 && std::string_view{argv[1]} == "--torch";
+        bool const ddgi_only = argc == 2 && std::string_view{argv[1]} == "--ddgi";
         bool const fog_only = argc == 2 && std::string_view{argv[1]} == "--fog";
         bool const village_only = argc == 2 && std::string_view{argv[1]} == "--village";
         bool const showcase_only = argc == 2 && std::string_view{argv[1]} == "--showcase";
         check(argc == 1 || animation_only || player_only || showcase_only || torch_only ||
-                  particles_only || first_person_only || village_only || fog_only ||
+                  particles_only || first_person_only || village_only || fog_only || ddgi_only ||
                   inventory_only || giantess_only || xinyuehu_only,
               "usage: lc1_pbr_tests "
               "[--xinyuehu|--giantess|--model-animation|--player-models|--showcase|--torch|--"
               "particles|--"
               "first-person|--"
-              "village|--fog|--inventory]");
+              "village|--fog|--ddgi|--inventory]");
         lc1::VulkanLoader loader;
         lc1::Window window{64, 64, "PBR GPU tests"};
         glfwHideWindow(window.handle());
@@ -2409,6 +2646,10 @@ int main(int argc, char **argv)
             player_models_test(device);
             device.wait_idle();
             std::cout << "Imported player and weapon swing GPU tests passed\n";
+            return 0;
+        }
+        if (ddgi_only) {
+            ddgi_tests(device);
             return 0;
         }
         if (animation_only) {

@@ -24,17 +24,39 @@ CharacterSnapshot const &WorldSnapshot::player(PlayerId id) const
     return character(players.at(id).character_id);
 }
 
+Party const &WorldSnapshot::party(std::uint32_t id) const
+{
+    auto const found = std::ranges::lower_bound(parties, id, {}, &Party::keyid);
+    if (found == parties.end() || found->keyid() != id)
+        fail("unknown snapshot party {}", id);
+    return *found;
+}
+
+bool WorldSnapshot::can_manage_equipment(PlayerId player_id, CharacterSnapshot const &target) const
+{
+    auto const &actor = player(player_id);
+    CharacterId const target_id{target.keyid};
+    bool const target_is_player = std::ranges::any_of(
+        players, [&](auto const &entry) { return entry.second.character_id == target_id; });
+    return !actor.dead && !target.dead &&
+           party(actor.party_id)
+               .can_manage_equipment(CharacterId{actor.keyid}, target_id, target_is_player);
+}
+
 WorldSnapshot interpolate_world(WorldSnapshot const &previous, WorldSnapshot const &current,
                                 float alpha)
 {
     assert(alpha >= 0 && alpha <= 1);
-    assert(previous.characters.size() == current.characters.size());
     auto result = current;
-    for (std::size_t i = 0; i < result.characters.size(); ++i) {
-        assert(previous.characters[i].keyid == current.characters[i].keyid);
-        auto const &from = previous.characters[i].pose;
-        auto const &to = current.characters[i].pose;
-        auto &pose = result.characters[i].pose;
+    auto prior = previous.characters.begin();
+    for (auto &character : result.characters) {
+        while (prior != previous.characters.end() && prior->keyid < character.keyid)
+            ++prior;
+        if (prior == previous.characters.end() || prior->keyid != character.keyid)
+            continue;
+        auto const &from = prior->pose;
+        auto const to = character.pose;
+        auto &pose = character.pose;
         pose.world_transform.position = glm::mix(from.position(), to.position(), alpha);
         // Upright gameplay transforms rotate only around Y. Cross the yaw seam by
         // the shortest arc; relative look angles have bounded, non-wrapping ranges.
@@ -44,12 +66,10 @@ WorldSnapshot interpolate_world(WorldSnapshot const &previous, WorldSnapshot con
         pose.relative_look_pitch = glm::mix(from.look_pitch(), to.look_pitch(), alpha);
         pose.body.height = glm::mix(from.body.height, to.body.height, alpha);
         pose.body.eye_height = glm::mix(from.body.eye_height, to.body.eye_height, alpha);
-        result.characters[i].prone_amount = glm::mix(previous.characters[i].prone_amount,
-                                                     current.characters[i].prone_amount, alpha);
-        result.characters[i].crouch_amount = glm::mix(previous.characters[i].crouch_amount,
-                                                      current.characters[i].crouch_amount, alpha);
-        auto const &previous_animation = previous.characters[i].timed_animation;
-        auto &animation = result.characters[i].timed_animation;
+        character.prone_amount = glm::mix(prior->prone_amount, character.prone_amount, alpha);
+        character.crouch_amount = glm::mix(prior->crouch_amount, character.crouch_amount, alpha);
+        auto const &previous_animation = prior->timed_animation;
+        auto &animation = character.timed_animation;
         if (animation && previous_animation && animation->clip == previous_animation->clip &&
             animation->seconds >= previous_animation->seconds)
             animation->seconds = std::lerp(previous_animation->seconds, animation->seconds, alpha);
@@ -75,9 +95,6 @@ WorldSnapshot capture_world(GameWorld const &world)
                         rfl::enum_to_string(static_cast<CharacterAnimation>(slot)), clip.name);
             }
         }
-        std::optional<ModelConfig> weapon_model;
-        if (character->config().main_hand)
-            weapon_model = character->config().main_hand->model_config();
         std::string speech;
         auto const *dialog = world.dialogs().find(*character);
         if (dialog && dialog->speaker() == character)
@@ -88,8 +105,6 @@ WorldSnapshot capture_world(GameWorld const &world)
              .faction = world.faction(character->faction()).name(),
              .pose = *character,
              .model = std::move(model),
-             .proportions = character->proportions(),
-             .weapon_model = std::move(weapon_model),
              .attack_sequence = character->attack_sequence(),
              .nod_sequence = character->nod_sequence(),
              .hit_sequence = character->hit_sequence(),
@@ -113,29 +128,27 @@ WorldSnapshot capture_world(GameWorld const &world)
                                             .keyid}
                         : std::nullopt,
              .age = character->config().age,
-             .level = character->config().level,
+             .level = character->config().level.value(),
              .party_id = character->config().party->keyid(),
              .companion_order = character->companion_order(),
              .equipment = {},
              .main_hand = character->config().main_hand
-                              ? std::optional<WeaponDefinition>{*character->config().main_hand}
+                              ? std::optional{character->config().main_hand->keyid()}
                               : std::nullopt,
              .bag = character->bag(),
-             .flashlight_on = character->flashlight_on()});
+             .flashlight_on = character->flashlight_on(),
+             .proportions = character->proportions()});
         auto &view = snapshot.characters.back();
         for (auto const &[slot, equipment] : character->config().equipment)
-            view.equipment.emplace(slot, *equipment);
+            view.equipment.emplace(slot, equipment->keyid());
     }
     snapshot.parties.reserve(world.parties().size());
     for (auto const &[id, party] : world.parties())
-        snapshot.parties.push_back(*party);
-    std::ranges::sort(snapshot.parties, {}, &Party::keyid);
+        snapshot.parties.push_back(party);
     for (auto const &[id, player] : world.players()) {
         auto const &actor = *player.character;
         auto &view =
             snapshot.players.emplace(id, PlayerSnapshot{.character_id = actor.id()}).first->second;
-        view.bag = actor.bag();
-        view.companion_count = actor.config().party->members().size();
         if (player.interaction_target)
             view.interaction_target = player.interaction_target->config().name;
         if (auto const *dialog = world.dialogs().find(actor))

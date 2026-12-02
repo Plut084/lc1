@@ -17,17 +17,17 @@
 
 | 目录 | 职责 |
 |---|---|
-| `character/` | `Character`、`CharacterIntent`、`CharacterController`、AI 巡逻/伴随模式、装备、武器 |
+| `character/` | `Character`、`CharacterIntent`、`CharacterController`、AI base 与具体 controller、装备、武器 |
 | `player/` | 玩家动作到 intent 的解析、第一人称/斜视角状态与玩家相机跟随 |
 | `camera/` | 可复用的地图/斜视角相机算法，不读取输入、不拥有角色 |
 | `physics/` | 角色运动求解、静态碰撞查询、运动配置与重力常量；碰撞规则见[角色物理](physics.md) |
 | `continent/` | 大陆数据与地理查询、布局/原型/生成数据、地形绘制 |
 | `party/` | 队伍、阵营和队员命令 |
 | `dialog/` | 对话脚本、单场会话、入口规则与冷却 |
-| `world/` | `GameWorld` 装配与更新、`WorldPresentation`、可交互对象 |
-| `session/` | `GameSession` 主线程协调、`GameSimulation` 固定步长线程以及 `Save`/序列化 |
+| `world/` | `GameWorld` 装配与更新、从运行对象生成存档记录、`WorldPresentation`、可交互对象 |
+| `session/` | `GameSession` 主线程协调、`GameSimulation` 固定步长线程、`Save` 的 YAML 读写、版本迁移和记录校验 |
 | `ui/` | 会话内 ImGui 界面与音乐浏览器 |
-| `debug/` | 嵌入世界的 PBR 展示，游戏与 GPU 测试共用 |
+| `debug/` | 嵌入世界的 PBR 展示及 demo AI；展示供游戏与 GPU 测试共用 |
 | `actions.hpp/.cpp` | 游戏自己的动作、context 和默认绑定；设备层是 `lc1/platform/input.hpp` |
 
 `actions.hpp` 没有单独建目录：它只有一组小接口，但必须和引擎的 `lc1/platform/input.hpp` 明确区分。
@@ -55,7 +55,7 @@
 | `GameWorld` | 按存档标识和内容版本加载并拥有大陆、势力、装备、武器、队伍、角色、角色控制器和 `DialogSystem`；装配世界、推进规则、生成存档快照；不依赖 Window、ImGui、音频或 Vulkan |
 | `GameSimulation` | 独占 `GameWorld`，以 60 Hz 固定步长推进规则；接收输入消息、发布不可变快照并处理存档快照请求 |
 | `WorldPresentation` | 读取主线程的 `WorldSnapshot` 和只读大陆和对话目录，拥有地形/角色/武器 GPU 资源、字体、持久 Scene 与音频 context/listener；更新场景实例、灯光并生成世界文字 |
-| `PlayerView` | 拥有视角模式、记忆观察角和相机；准备视角输入，读取角色快照与模型挂点更新相机 |
+| `PlayerView` | 管理视角切换和输入交接，持有相机并分派给当前视角的控制器 |
 | `GameUi` | 菜单、调试面板、保存反馈及屏幕文字；返回命名保存、读档请求和音量变化，由会话执行 |
 | `MusicBrowser` | 音乐目录、文件浏览 UI、播放状态与音源；借用 `WorldPresentation` 的音频 context |
 | `GameSession` | 读取输入、按焦点/context/ImGui capture 门控、协调各阶段、向 Application 提交命名保存及读档请求、直接设置窗口标题和光标捕获，并向 Application 提供退出状态和表现数据 |
@@ -74,15 +74,13 @@ Application 通过 `GameSession::world()`、`world_presentation()`、`player_vie
 `WorldPresentation` 装配模型、设置初始待机动画并提交角色世界变换，Scene 推进动画、查询挂点并展开 DrawItem；角色仍是玩法变换的唯一权威。
 模型与实例的索引及借用约定见[资源文档](resources.md#模型资源与实例)。`scene::Object` 仍可用于其他渲染场景，不再是角色世界姿态的所有者。
 
-示例内容由 CPU 侧 `game/debug/world-setup.*` 集中装配，`GameWorld` 内部加载存档对应的
-临时 `WorldSetup`：大陆含展示碰撞体，另带示例巡逻路线、按角色编号配置的村民路线、出生点和初始物资。
+CPU 侧的 `game/debug/world-setup.*` 装配示例内容。`game/world/world-setup.hpp` 定义 scenario 的输入数据，供 `GameWorld` 和展示代码引用。
+`GameWorld` 按存档的大陆标识选择临时 `WorldSetup`。大陆含展示碰撞体，scenario 提供示例巡逻和命名的 ambient route。角色与 ambient route 的绑定见[存档格式](save-data.md#会话-sessionyaml)。
 这些演示内容不作为世界构造参数；以后移除时不影响调用方。
 `GameWorld` 的对话目录路径由外部调用方显式传入，构造函数不提供默认参数。
 展示绘制和碰撞共用 `showcase_blocks()`；原 `PbrShowcase::spawn_blocks()` 转发该 CPU 数据入口。
 
-演示物资仅在从种子数据创建世界时发放一次：10 Moneta、2 木材和 3 生铁，共 8.1 kg，
-适配默认 10 kg 背包。`update()` 不产生测试物资，checkpoint 精确恢复已消耗的数量。
-背包格式和旧存档迁移见[存档](save-data.md)。
+模板在 `characters.yaml` 中指定每个角色的起始位置、背包容量和物资。加载任何槽位时都使用角色记录中的实际数量。[存档格式](save-data.md)
 
 `DialogCatalog` 拥有 YAML 内容和状态入口规则，`Dialog` 表示一场交流，`DialogSystem` 管理
 并发会话、NPC 发起和冷却。`GameWorld` 负责对话参与者注册、按玩家处理交互、向 AI 提供对话伙伴；AI 控制器决定对话期间的行为；
@@ -100,11 +98,12 @@ Application 通过 `GameSession::world()`、`world_presentation()`、`player_vie
 Application 轮询事件、开始 ImGui 帧，然后调用一次 `GameSession::update()`：
 
 1. 会话用原始 `InputState` 更新自己拥有的 `GameInputRouter`，每次会话更新只解析一次动作。
-2. 根据菜单、窗口焦点、context 和 ImGui capture 计算输入门控，调用 `PlayerView::update_view_mode()` 处理视角切换、锁定与回中。
+2. 会话根据菜单、窗口焦点、context 和 ImGui capture 计算输入门控，并从动作路由器读取视角切换和锁定的按下状态、回中的持续状态。
+   `PlayerView::update_view_mode()` 接收已通过门控的 `CameraActions`，按当前视角应用这些动作。
 3. `PlayerView` 在切换帧丢弃旧光标模式下累计的鼠标位移，避免切入第一人称时镜头跳动。
 4. `PlayerView::prepare_input()` 准备视角、观察增量和输入门控；会话用 `PlayerCharacterController::read_input()`
-   把角色控制、交互和对话选项统一复制成不借用设备的 `PlayerControls`；
-   会话合并 C 下蹲开关与 Ctrl 持续状态，提交给模拟线程。
+   把角色控制、交互和对话选项统一复制成不借用设备的 `PlayerControls`，合并 C 下蹲开关与 Ctrl 持续状态后提交给模拟线程。
+   第三人称移动和随后的相机更新使用同一个由本帧观察角计算的水平朝向。
 5. 会话在本帧开始获取一次表现快照，保存到自己的 `WorldSnapshot`；UI、相机、表现和 Application
    都读取这一份状态，不访问模拟线程的角色、控制器、队伍或对话对象。
 6. `PlayerView::update_pointer()` 在鼠标门控允许时处理滚轮与边缘平移；`WorldPresentation::update()`
@@ -144,8 +143,8 @@ Application 不启用 ImGui 键盘导航，并显式保留 `io.ConfigNavCaptureK
 快照包含完成的 `tick`；每个 `PlayerSnapshot` 包含该玩家已消费的最新 `input_sequence` 及对应的 `input_tick`；tick 从会话零开始，
 用于描述本次模拟进度，不写入存档格式，也不是网络协议。
 多个渲染帧落在同一 tick 前时，保留最新移动/冲刺/门控状态，累加鼠标位移，
-以奇偶合并飞行与趴下切换，合并跳跃、攻击、点头、交互的按下请求并保留最后一个对话选项。同一 tick 内同类请求合并成一次；
-一次性输入消费后清空，持续状态保持到新消息到达。视角切换清除旧视角累计的观察位移。
+以奇偶合并飞行和趴下切换，合并跳跃、攻击、点头、交互的按下请求并保留最后一个对话选项。同一 tick 内同类请求合并成一次；
+一次性输入消费后清空，持续状态保持到新消息到达。装备和卸下是独立的命令。Connection 随输入一起提交命令，simulation 按每位玩家的提交顺序交给 GameWorld 执行一次。空输入保留待执行的装备命令。视角切换清除旧视角累计的观察位移。
 窗口没有可绘制的交换链图像时，Application 只释放当前本地玩家的持续控制输入，其他玩家和世界仍继续模拟。
 
 输入、快照指针和存档请求由短时间持有的同一个 mutex 保护；推进世界、复制快照和序列化
@@ -158,7 +157,8 @@ Application 不启用 ImGui 键盘导航，并显式保留 `io.ConfigNavCaptureK
 会话按 `steady_clock` 的渲染采样时间生成延后一 tick（约 16.7 ms）的表现快照：
 位置线性插值、身体 yaw 按最短弧插值、相对观察角线性插值；比例限制在 [0, 1]，
 尚无新 tick 时最多到达最新姿态，不外推。启动时两端均为初始快照；读档创建新模拟，自然重置两端。
-角色名单在模拟生命周期内固定且按 keyid 排序，插值按对应索引进行。
+快照的角色名单按 keyid 排序。插值按 keyid 配对，只插值连续两帧都存在的角色，
+新角色使用最新姿态，离开的角色从表现快照移除。
 模型、武器挂点、世界文字、光照和相机读取同一份表现姿态；背包、对话、攻击序号及输入确认取最新 tick，
 插值结果不写回模拟或存档。尚无客户端预测或回滚。
 
@@ -169,7 +169,8 @@ Application 不启用 ImGui 键盘导航，并显式保留 `io.ConfigNavCaptureK
 
 ## 生命周期与资源
 
-`main` 将 `argc`、`argv` 传给 `Application`。`Application` 在初始化窗口和 Vulkan 前用 `Parser` 解析启动参数并生成配置。
+`main` 将 `argc`、`argv` 传给 `Application`。`Application` 在初始化窗口和 Vulkan 前读取并校验
+[启动配置](../BUILD.zh-cn.md#启动配置)，并持有解析后的 `ApplicationConfig`。
 Application 负责窗口/Vulkan 生命周期、原始输入接入、交换链和 ImGui 后端；
 `GameSession` 持有显式绑定的本地玩家 Connection，拥有游戏动作路由器并在更新入口统一解析，借用非空且比会话长寿的 `Window`，
 查询窗口状态并直接设置标题和光标捕获。窗口由 Application 拥有，不限制会话调用其公开操作。
@@ -180,9 +181,14 @@ Application 用临时 `Save` 构造模拟，再将模拟与存档目录传入会
 Application 按 `GameSimulation → GameSession → FrameLoop` 构造并逆序销毁；会话不拥有模拟。
 会话成员按 `WorldSnapshot → WorldPresentation → PlayerView → MusicBrowser → GameUi` 构造并逆序销毁。
 模拟对象拥有世界和线程；表现与 UI 只读主线程快照，音频 context 先于音源存在。
-模型实例关联只保存在表现层，约束见[持久渲染场景](resources.md#持久渲染场景)。角色名单在两次 `load()` 之间固定，
-不支持逐个添加/删除；`load()` 在销毁角色前清空活动对话并重建名单，旧对象借用全部失效。
-游戏内读档在 GPU 空闲后构造候选模拟、会话和帧资源，成功后依次替换帧资源、会话和模拟，
+模型实例关联只保存在表现层，约束见[持久渲染场景](resources.md#持久渲染场景)。模拟侧规则可用
+`GameWorld::spawn_npc()` 把新角色作为普通成员加入已有队伍。同一会话内，`GameWorld` 拒绝复用已移除的
+`CharacterId`，这样待处理的命令和相邻 tick 的 snapshot 始终指向同一个角色。
+`remove_npc()` 可移除未被玩家控制且不是队长的角色，并清除队伍成员关系、活动对话与临时借用。
+`load()` 在销毁角色前清空活动对话，从所选存档重建角色名册并重新开始记录已移除的 ID，旧对象借用全部失效。
+角色模型数量超过现有帧槽容量时，Application 在提交前等待设备空闲并扩大帧资源。
+游戏内读档在 GPU 空闲后构造候选模拟、会话和帧资源。候选对象准备好后，
+Application 调用 `Renderer::reset_history()`，再替换帧资源、会话和模拟，
 确保旧会话在旧模拟之前销毁；构造失败保留原有对象。
 世界层重新加载的失败语义及表现层协调要求见[存档与装配](save-data.md)。
 `GameSession`、`GameSimulation`、`GameWorld`、`WorldPresentation` 和 `MusicBrowser` 禁止复制/移动。
@@ -210,9 +216,9 @@ GPU 渲染和窗口交互需要单独验证。动作枚举、context、默认绑
   `CharacterIntent`，再由 `Character::update(delta, continent)` 决定能否执行；本地输入先复制为消息提交给模拟线程。
 - 新增角色规则（耐力、眩晕、攻击互斥等）：放在 `character/` 的 `Character` 或对应 gameplay
   subsystem 中，不要写进玩家或 AI 控制器；控制器只填 intent。
-- 新增 AI 行为：实现 `CharacterController::update()` 并返回 `CharacterIntent`，不要直接调用
+- 新增 AI 行为：派生 `AiCharacterController` 并实现 `decide_behavior()`，返回 `CharacterIntent`，不要直接调用
   `move`/`walk` 或修改角色状态。伴随/等待是 `AiCharacterController` 的模式，由队伍校验权限并下达命令、
-  由存档中的 `companion_order` 恢复。
+  由存档中的 `companion_order` 恢复。具体 controller 与 scripted 占位约定见[角色文档](character.md#控制与视角)。
 - 新增渲染能力：先检查 [Vulkan 分层](vulkan-layers.md)与 [RenderGraph](render-graph.md)，不要让帧循环识别游戏对象或具体 pass。
 
 上述分工让规则可以在没有窗口和设备的情况下测试，也让表现资源的生命周期集中管理。

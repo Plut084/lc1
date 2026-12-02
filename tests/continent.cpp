@@ -1,9 +1,12 @@
 #include "lc1/game/continent/continent.hpp"
 #include "character-input.hpp"
-#include "lc1/game/camera/map-camera-controller.hpp"
+#include "character-lookup.hpp"
+#include "lc1/game/camera/oblique-camera-controller.hpp"
 #include "lc1/game/character/character.hpp"
-#include "lc1/game/debug/pbr-showcase.hpp"
+#include "lc1/game/continent/patrol-house.hpp"
+#include "lc1/game/debug/demo-ai-character-controller.hpp"
 #include "lc1/game/debug/world-setup.hpp"
+#include "lc1/game/dialog/dialog.hpp"
 #include "lc1/game/physics/world-collision.hpp"
 #include "lc1/scene/camera.hpp"
 
@@ -166,7 +169,8 @@ void player_and_city()
           "feet and camera remain at ground level");
     lc1::Character resumed{flat, {.position = flat.spawn()}, {}};
     resumed.walk(1.0F, flat, {1, 0, 0}, false);
-    check(near(resumed.position().x, 4.5F), "walking consumes the full elapsed time");
+    check(near(resumed.position().x, resumed.config().walk_speed()),
+          "walking consumes the full elapsed time");
 
     lc1::Continent const city = lc1::Continent::make_prototype();
     lc1::Character player{city, {.position = city.spawn()}, {}};
@@ -247,12 +251,11 @@ void showcase_platform_jump()
     auto const setup = lc1::demo::world_setup({"present", 1});
     check(lc1::WorldCollision{setup.continent}.can_stand(setup.continent.spawn(), 0.3F, 1.8F),
           "relocated showcase leaves the spawn clear");
-    check(!lc1::WorldCollision{setup.continent}.can_stand(setup.continent.spawn() +
-                                                              lc1::demo::present_showcase_offset +
-                                                              glm::vec3{13.5F, 0, 16},
+    auto const exhibit_origin = setup.continent.spawn() + glm::vec3{-120, 0, 0};
+    check(!lc1::WorldCollision{setup.continent}.can_stand(exhibit_origin + glm::vec3{13.5F, 0, 16},
                                                           0.3F, 1.8F),
           "showcase collision moves with the exhibit");
-    auto const blocks = lc1::demo::PbrShowcase::spawn_blocks();
+    auto const blocks = lc1::demo::showcase_blocks();
     lc1::Continent const world = lc1::Continent::make_present(blocks);
 
     // The east front plinth is x in [6, 21], z in [14, 18], top at y=0.8.
@@ -319,6 +322,30 @@ void showcase_platform_jump()
         }
     }
     check(reached_ground, "jumping down from a showcase plinth lands on the ground");
+}
+
+void scenario_blocks()
+{
+    using namespace lc1;
+    ContinentBlock const platform{.min = {12, 0, 10}, .max = {16, 4, 14}, .walkable_top = true};
+    ContinentBlock const ornament{.min = {18, 1, 10},
+                                  .max = {19, 3, 11},
+                                  .surface = ContinentSurface::Wood,
+                                  .solid = false,
+                                  .shape = BlockShape::CylinderY};
+    std::array const blocks{platform, ornament};
+    for (auto const *map : {"prototype", "present"}) {
+        auto const continent = Continent::load({map, 1}, blocks);
+        auto const &placed = continent.blocks().back();
+        check(placed.min == continent.spawn() + ornament.min &&
+                  placed.max == continent.spawn() + ornament.max && !placed.solid &&
+                  placed.surface == ornament.surface && placed.shape == ornament.shape,
+              "scenario blocks keep their shape and material when placed relative to spawn");
+        auto const feet = continent.spawn() + glm::vec3{14, 4.25F, 12};
+        auto const support = WorldCollision{continent}.support_below(feet, 0.3F);
+        check(support && near(support->height, continent.spawn().y + platform.max.y),
+              "a character can land on the authored platform on either continent");
+    }
 }
 
 void switchback_stairs()
@@ -406,12 +433,58 @@ void camera_projection()
           "perspective depth maps the near/far planes to Vulkan's zero-to-one range");
 }
 
+void patrol_house_floors()
+{
+    auto const world = lc1::Continent::make_present();
+    lc1::Character npc{world, {.position = lc1::patrol_house_spawn}, {}};
+    std::vector<lc1::Waypoint> points;
+    auto const route = lc1::patrol_house_route();
+    // Start indoors and exercise both stairs, the platform, and the exterior return.
+    auto const start = std::ranges::find(route, lc1::patrol_house_spawn);
+    auto const index = static_cast<std::size_t>(start - route.begin());
+    for (std::size_t i = 0; i < route.size(); ++i)
+        points.push_back({.position = route[(index + i) % route.size()]});
+    lc1::Character player{world, {.position = world.spawn()}, {}};
+    lc1::DialogSystem dialogs{"runtime/dialogs/catalog.yaml"};
+    lc1::DemoAiCharacterController patrol_controller{dialogs, character_lookup({&player, &npc}),
+                                                     std::array{&player}, points, 0.4F};
+    npc.set_controller(&patrol_controller);
+    bool upper = false;
+    bool middle = false;
+    bool platform = false;
+    bool returned = false;
+    bool outside = false;
+    for (int frame = 0; frame < 120 * 240; ++frame) {
+        npc.update(1.0F / 120.0F, world);
+        check(lc1::WorldCollision{world}.can_stand(npc.position(), npc.half_width(), npc.height()),
+              "house patrol never penetrates walls or ceilings");
+        upper |= npc.position().y > 7.7F;
+        middle |= npc.position().y > 4.1F && npc.position().y < 4.3F;
+        platform |= npc.position().x > 40 && near(npc.position().y, 1.2F);
+        returned |= upper && npc.position().x < 31 && npc.position().y < 0.7F;
+        outside |= returned && npc.position().x < 1 && npc.position().z > 55;
+    }
+    if (!(upper && middle && platform && returned && outside))
+        std::cerr << "House patrol stopped at " << npc.position().x << ", " << npc.position().y
+                  << ", " << npc.position().z << "\n";
+    check(upper && middle && platform && returned && outside,
+          "NPC visits the split level, both upper floors, descends, and exits the house");
+    check(!lc1::WorldCollision{world}.can_stand({39.2F, 0.6F, 20}, 0.3F, 1.8F),
+          "ground-floor partition blocks characters");
+    check(lc1::WorldCollision{world}.can_stand({39.2F, 0.6F, 25.5F}, 0.3F, 1.8F),
+          "room doorway has body clearance");
+    check(lc1::WorldCollision{world}.can_stand({36, 0.6F, 23}, 0.3F, 1.8F) &&
+              lc1::WorldCollision{world}.can_stand({36, 4.2F, 23}, 0.3F, 1.8F) &&
+              lc1::WorldCollision{world}.can_stand({36, 7.8F, 23}, 0.3F, 1.8F),
+          "stacked rooms retain independent walkable levels");
+}
+
 void perspective_camera_zoom()
 {
     glm::vec3 const player{0, 0, 0};
     lc1::scene::FpsCamera camera;
     camera.set_zfar(800.0F);
-    lc1::MapCameraController controller{player};
+    lc1::ObliqueCameraController controller{player};
     controller.apply(camera);
     auto project = [&](glm::vec3 point) {
         glm::vec4 const clip = camera.view_projection_matrix() * glm::vec4{point, 1.0F};
@@ -463,6 +536,19 @@ void perspective_camera_zoom()
     check(near(controller.view_height(), 16.0F), "zoom respects the minimum framing limit");
     check(project(center).z > 0.0F && project(center).z < 1.0F && camera.position().y > player.y,
           "minimum zoom keeps the target visible and camera above the ground");
+
+    controller.set_height_limits(30.0F, 40.0F);
+    controller.apply(camera);
+    check(near(camera.position().y - center.y, 30.0F),
+          "setting the range immediately clamps the displayed camera height");
+    controller.zoom(-100.0F);
+    controller.update(0.1F, camera, player);
+    check(near(camera.position().y - center.y, 40.0F),
+          "zooming out respects the configured maximum height");
+    controller.zoom(100.0F);
+    controller.update(0.1F, camera, player);
+    check(near(camera.position().y - center.y, 30.0F),
+          "zooming in respects the configured minimum height");
 }
 
 void camera_lock_and_edge_pan()
@@ -470,7 +556,7 @@ void camera_lock_and_edge_pan()
     lc1::GroundBounds const bounds{{-100, -100}, {100, 100}};
     glm::vec3 const player{0, 0, 0};
     lc1::scene::FpsCamera camera;
-    lc1::MapCameraController controller{player};
+    lc1::ObliqueCameraController controller{player};
     auto same = [](glm::vec3 a, glm::vec3 b) { return glm::length(a - b) < 0.001F; };
     controller.pan(0.1F, {-1, 0}, bounds);
     controller.update(0.1F, camera, {3, 0, 4});
@@ -496,8 +582,8 @@ void camera_lock_and_edge_pan()
     controller.update(0.1F, camera, {12, 0, 10});
     check(controller.locked() && same(controller.center(), {12, 0.9F, 10}),
           "locking again immediately follows the player");
-    lc1::MapCameraController side{player};
-    lc1::MapCameraController corner{player};
+    lc1::ObliqueCameraController side{player};
+    lc1::ObliqueCameraController corner{player};
     side.toggle_lock();
     corner.toggle_lock();
     auto const start = side.center();
@@ -521,6 +607,7 @@ int main()
         terrain_collision_candidates();
         player_and_city();
         present_relief();
+        scenario_blocks();
         showcase_platform_jump();
         switchback_stairs();
         camera_projection();

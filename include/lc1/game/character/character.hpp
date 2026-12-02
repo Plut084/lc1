@@ -6,6 +6,7 @@
 #include "lc1/game/character/character-controller.hpp"
 #include "lc1/game/character/character-id.hpp"
 #include "lc1/game/character/character-intent.hpp"
+#include "lc1/game/character/character-level.hpp"
 #include "lc1/game/character/character-proportions.hpp"
 #include "lc1/game/character/combat.hpp"
 #include "lc1/game/character/equipment.hpp"
@@ -48,7 +49,7 @@ struct CharacterConfig {
     bool sex;
     int age;
     Party *party;
-    int level;
+    CharacterLevel level;
 
     std::map<EquipmentType, Equipment *> equipment;
     Weapon *main_hand = nullptr;
@@ -60,15 +61,15 @@ struct CharacterConfig {
     float base_walk_speed = 4.5F;
     float run_speed_bonus = 4.5F;
 
-    float max_health() const { return 1.0F * static_cast<float>(level) + 100.F; }
+    float max_health() const { return level.max_health(); }
 
     float health() const { return max_health() - health_lost; }
 
-    float strenth() const { return 0.1F * static_cast<float>(level); }
+    float strenth() const { return 0.1F * static_cast<float>(level.value()); }
 
-    float agility() const { return 0.1F * static_cast<float>(level); }
+    float agility() const { return level.agility(); }
 
-    float walk_speed() const { return base_walk_speed + glm::log(1.0F + agility()); }
+    float walk_speed() const { return base_walk_speed + glm::log(1.0F + level.agility()); }
 
     float run_speed() const { return walk_speed() + run_speed_bonus; }
 };
@@ -196,6 +197,7 @@ class Character {
 
     // Called once after all characters move; consumes this tick's melee sweep.
     void resolve_attack(std::span<Character *const> targets, Continent const &continent);
+    std::optional<glm::vec2> attack_x_bounds() const;
 
   private:
     // Resolves the requested actions before physics. Called only by update().

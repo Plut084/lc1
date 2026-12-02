@@ -2,27 +2,39 @@
 
 #include "lc1/game/character/bag.hpp"
 #include "lc1/game/character/character-body.hpp"
+#include "lc1/game/character/character-level.hpp"
 #include "lc1/game/character/character-proportions.hpp"
 #include "lc1/game/character/equipment.hpp"
 #include "lc1/game/character/weapon.hpp"
 #include "lc1/game/continent/identity.hpp"
 #include "lc1/game/party/companion-order.hpp"
 #include "lc1/game/player/player-id.hpp"
+#include "lc1/game/resources/resource-stack.hpp"
 
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 
+namespace rfl {
+template <typename T> struct Reflector;
+
+template <> struct Reflector<lc1::CharacterLevel> {
+    using ReflType = int;
+
+    static lc1::CharacterLevel to(int value) { return value; }
+
+    static int from(lc1::CharacterLevel level) { return level.value(); }
+};
+} // namespace rfl
+
 namespace lc1 {
 
-class Character;
-class Party;
-
-// Seed files store one record kind per file; checkpoints store the complete world together.
+// Saves store one record kind per file, for both authored worlds and saved progress.
 // The session record stores player-to-character bindings. Records hold keyids where runtime
 // objects holds a borrowed pointer, so a file never depends on address or on load order. See
 // docs/save-data.md.
@@ -58,20 +70,29 @@ struct SerializedPlayer {
     std::uint32_t character;
 };
 
+struct AmbientPatrolBinding {
+    std::uint32_t character;
+    std::string route;
+};
+
 // Persistent bindings, independent of which local client is viewing the world.
 // An empty player list is valid for an NPC-only world.
 struct SerializedSession {
     std::vector<SerializedPlayer> players;
     std::uint32_t example; // 0 means this save has no AI demonstration.
+    // Missing in older files. Save resolves it before exposing the bindings.
+    rfl::DefaultVal<std::optional<std::vector<AmbientPatrolBinding>>> ambient_patrols{};
 };
 
-struct SerializedCharacterConfig {
+using SerializedResourceStack = game::ResourceStack;
+
+struct SerializedCharacter {
     std::uint32_t keyid;
     std::string name;
     bool sex;
     int age;
     std::uint32_t party;
-    int level;
+    CharacterLevel level;
     // An enum cannot be a YAML mapping key, so reflect-cpp writes each map as a sequence
     // of [key, value] pairs: "- [Head, 10]".
     std::map<EquipmentType, std::uint32_t> equipment;
@@ -82,15 +103,6 @@ struct SerializedCharacterConfig {
     rfl::DefaultVal<float> base_walk_speed{4.5F};
     rfl::DefaultVal<float> run_speed_bonus{4.5F};
     rfl::DefaultVal<float> jump_height{0.5F};
-};
-
-struct SerializedResourceStack {
-    std::uint32_t keyid;
-    std::uint32_t quantity;
-};
-
-struct SerializedCharacterState {
-    std::uint32_t keyid;
     float x;
     float y;
     float z;
@@ -106,23 +118,16 @@ struct SerializedCharacterState {
     rfl::DefaultVal<float> crouch_amount{0};
 };
 
-// One complete checkpoint: membership and character records are committed together.
+// Complete in-memory world data, validated before writing its separate record files.
 struct SerializedWorld {
-    std::uint32_t version = 6;
     ContinentIdentity continent{"present", 1};
     SerializedSession session;
     std::vector<SerializedFaction> factions;
     std::vector<SerializedEquipment> equipments;
     std::vector<SerializedWeapon> weapons;
     std::vector<SerializedParty> parties;
-    std::vector<SerializedCharacterConfig> characters;
-    std::vector<SerializedCharacterState> states;
+    std::vector<SerializedCharacter> characters;
 };
-
-// Runtime worlds must supply valid non-null party/faction and equipment/weapon links.
-SerializedCharacterConfig serialize_character(Character const &character);
-SerializedCharacterState serialize_character_state(Character const &character);
-SerializedParty serialize_party(Party const &party);
 
 // The saved world as data: one directory of YAML files, decoded once and checked for
 // duplicate ids and dangling references. The session file names player bindings, so no character
@@ -138,7 +143,7 @@ class Save {
                                                 std::string_view name);
     static std::vector<std::string> slots(std::filesystem::path const &root);
 
-    // Validate before writing; commit a complete checkpoint by renaming a closed staging file.
+    // Validate and stage all record files before replacing the saved files.
     static void write(std::filesystem::path const &directory, SerializedWorld const &world);
     SerializedWorld data() const;
 
@@ -154,6 +159,7 @@ class Save {
     std::uint32_t example() const;
 
     bool has_example() const;
+    std::vector<AmbientPatrolBinding> const &ambient_patrols() const;
 
     std::unordered_map<std::uint32_t, SerializedFaction> const &factions() const;
 
@@ -163,9 +169,7 @@ class Save {
 
     std::unordered_map<std::uint32_t, SerializedParty> const &parties() const;
 
-    std::unordered_map<std::uint32_t, SerializedCharacterConfig> const &characters() const;
-
-    std::unordered_map<std::uint32_t, SerializedCharacterState> const &states() const;
+    std::unordered_map<std::uint32_t, SerializedCharacter> const &characters() const;
 
   private:
     Save(std::filesystem::path directory, SerializedWorld const &world);
@@ -178,10 +182,10 @@ class Save {
     void read_session();
     // Every keyid a record names must exist, checked before any runtime object is built:
     // a dangling reference is a data error, not a half-built world.
-    void validate_references() const;
+    void validate_references();
     // Shared by the session record and the world records, so a dangling keyid always
     // reports the same way no matter which file named it.
-    SerializedCharacterConfig const &character(std::uint32_t keyid, std::string_view what) const;
+    SerializedCharacter const &character(std::uint32_t keyid, std::string_view what) const;
 
     std::filesystem::path directory_;
     SerializedSession session_;
@@ -190,8 +194,7 @@ class Save {
     std::unordered_map<std::uint32_t, SerializedEquipment> equipments_;
     std::unordered_map<std::uint32_t, SerializedWeapon> weapons_;
     std::unordered_map<std::uint32_t, SerializedParty> parties_;
-    std::unordered_map<std::uint32_t, SerializedCharacterConfig> characters_;
-    std::unordered_map<std::uint32_t, SerializedCharacterState> states_;
+    std::unordered_map<std::uint32_t, SerializedCharacter> characters_;
 };
 
 } // namespace lc1

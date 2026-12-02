@@ -54,10 +54,12 @@ Scene 不拥有 GPU 资产，也不认识角色等玩法类型。
 `Character` 和 `Weapon` 不保存模型实例借用，模拟线程不访问 Scene。
 `WorldPresentation` 按角色 ID 保存角色/武器实例关联，从主线程快照单向提交姿态，
 并在攻击序号变化时播放武器动作。Scene 继续独占实例，GPU 资源与材质仍由表现层拥有。
-角色名单和物品定义在表现层存活期间保持不变；主手关联可随快照切换，重新加载通过替换完整会话完成。
+角色名单变化时按 ID 保留旧实例，为新增角色创建实例并移除离场角色的实例和灯光。
+GPU 资产保留至会话结束，以供尚在执行的帧读取。物品定义在会话内固定，主手关联可随快照切换。
 Scene 的 `SceneModel` 拥有 `ModelInstance`（节点姿态和播放状态），借用完整的 `GpuModel` 和材质，由同一资产初始化姿态并取得 GPU 网格，
 并保存游戏层提交的世界矩阵与可见性、阴影／深度偏移标记。
 `visible` 控制整个实例是否提交；`view_visible`、`use_view_indices` 与节点掩码只控制相机光栅绘制，仍提交完整投影几何。
+大陆静态网格另带局部包围盒。视锥外区块跳过主视图与阴影接收面光栅绘制，保留稳定绘制编号与完整 TLAS／DDGI 几何。
 蒙皮的可选 `view_index_count` 表示身体索引前缀；DrawItem 的同名字段为空时绘制全部，为零时只保留阴影/GI。
 索引范围在资产构造与渲染输入入口校验；颜色和阴影接收面光栅通道读取相同前缀，TLAS/BLAS 和 DDGI 使用完整索引。
 切换相机可见性会使阴影时间历史失效，帧容量不变。上述借用在条目删除前必须存活且不移动。
@@ -174,12 +176,13 @@ Scene 的 DrawItem 保存本帧变形顶点的不可变快照。Renderer 在各�
 `Skinned geometry` pass 在同一次帧提交中上传顶点并重建 BLAS，随后重建 TLAS；
 光栅、ray-query 阴影和 DDGI 读取相同的变形几何，不使用绑定姿态阴影，也不逐帧等待队列空闲。
 阴影历史使用原始资产身份，避免不同帧槽缓冲导致全场景拓扑失效；变形接收面本身拒绝历史。
-当前是 CPU 蒙皮加 GPU 上传/BLAS rebuild，尚无 GPU 蒙皮、动画混合或 root motion。
+当前使用 CPU 蒙皮与 GPU 上传。每帧重建的角色 BLAS 采用 `PreferFastBuild`，静态几何仍以追踪性能优先。
+尚无 GPU 蒙皮、动画混合或 root motion。
 
 兰博接入资源由 `python scripts/prepare-rumble.py` 从原始 `models/rumble/source.glb` 生成；
 保留内嵌材质、骨架、权重与所选的待机、跑步、攻击、死亡和玩笑动画。
 透明护盾和使用零缩放切换可见性的其他片段属于尚未实现的特效路径，不纳入人物变体；原文件不修改。
-`runtime/saves/01` 和 `blacksmith` 中 lc 使用该变体；已有 checkpoint 保留自己的外观配置，不自动迁移。
+`runtime/saves/01` 和 `blacksmith` 中 lc 使用该变体；已有存档保留自己的外观配置，不自动迁移。
 
 基础永恩和北极星使者彗直接使用各自目录下的 `source.glb`，保留原始 UV 和内嵌贴图。
 铁匠使用 `models/western-yone/western-yone.glb`。`python scripts/prepare-yone.py western-yone`

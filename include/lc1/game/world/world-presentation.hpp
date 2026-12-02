@@ -100,31 +100,33 @@ class WorldPresentation {
     void update_lighting();
     void update_instances();
     void update_particles(float delta_seconds);
+    void sync_character_models();
 
     // Main-thread snapshot and immutable continent borrows; both outlive this presentation.
     WorldSnapshot const *world_;
     Continent const *continent_;
     PlayerId observer_;
+    Device const *device_;
+    std::filesystem::path asset_root_;
 
     struct WeaponModel {
         scene::SceneModel *model;
         std::optional<std::size_t> attack_animation;
         WeaponAction action;
+        bool operator==(WeaponModel const &) const = default;
     };
 
     struct CharacterModels {
         std::uint32_t keyid;
         scene::SceneModel *character;
-        scene::SceneModel *weapon;
+        std::optional<WeaponModel> weapon;
         std::optional<std::size_t> mount;
-        std::optional<std::size_t> attack_animation;
         std::uint64_t attack_sequence;
         std::uint64_t nod_sequence;
         std::uint64_t hit_sequence = 0;
         bool dead = false;
         std::map<std::uint32_t, WeaponModel> weapons;
         scene::SceneLight *hand_light = nullptr;
-        bool uses_flashlight = false;
 
         struct FlameParticle {
             glm::vec3 position;

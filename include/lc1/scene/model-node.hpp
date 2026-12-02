@@ -22,7 +22,7 @@ struct NodeTransform {
 };
 
 struct ModelNode {
-    std::string name;
+    std::string name{};
     // Indices refer to the owning ModelDefinition. Parents precede children; no parent means a
     // root.
     std::optional<std::size_t> parent_index = std::nullopt;

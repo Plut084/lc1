@@ -26,7 +26,7 @@ struct PlayerCharacterInput {
     bool mouse_enabled = false;
     ViewMode mode = ViewMode::Oblique;
     bool view_changed = false;
-    std::optional<glm::vec2> restored_first_person_angles;
+    std::optional<glm::vec2> restored_first_person_angles{};
     glm::vec3 view_heading{0, 0, -1};
 };
 
@@ -37,7 +37,7 @@ struct ProportionsRequest {
 
 // Device-independent input copied into the simulation at a tick boundary.
 struct PlayerControls {
-    PlayerCharacterInput view;
+    PlayerCharacterInput view{};
     glm::vec2 movement{};
     bool sprint = false;
     bool crouch = false;
@@ -52,7 +52,7 @@ struct PlayerControls {
     bool nod = false;
     bool interact = false;
     int response_index = -1;
-    std::optional<ProportionsRequest> proportions;
+    std::optional<ProportionsRequest> proportions{};
 };
 
 // Turns player actions into a CharacterIntent. It owns device-to-action mapping, mouse

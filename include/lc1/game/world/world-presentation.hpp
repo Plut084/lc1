@@ -148,9 +148,9 @@ class WorldPresentation {
         glm::mat4 eyes_offset{1};
         std::array<std::optional<std::size_t>, character_animation_count> animations{};
         std::optional<std::size_t> crouch_animation;
-        std::optional<std::size_t> prone_animation;
-        std::vector<std::pair<std::size_t, scene::NodeTransform>> proportion_pose;
-        std::optional<RemielMotion> remiel_motion;
+        std::optional<std::size_t> prone_animation{};
+        std::vector<std::pair<std::size_t, scene::NodeTransform>> proportion_pose{};
+        std::optional<RemielMotion> remiel_motion{};
 
         std::optional<std::size_t> animation(CharacterAnimation action) const
         {

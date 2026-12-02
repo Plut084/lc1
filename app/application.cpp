@@ -82,6 +82,8 @@ ApplicationConfig read_config(int argc, char const *const *argv)
         game.ui_settings_file.empty())
         fail("config file {}: game_config paths must not be empty", path.string());
 
+    spdlog::info("[app] config={} validation={} local_player={} save={}", path.string(),
+                 enable_validation, config.local_player, game.default_save);
     return {
         .enable_validation = enable_validation,
         .local_player = PlayerId{static_cast<std::uint32_t>(config.local_player)},

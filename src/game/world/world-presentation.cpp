@@ -14,10 +14,12 @@
 #include "lc1/utf8-path.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <limits>
 #include <numbers>
+#include <spdlog/spdlog.h>
 
 namespace lc1 {
 namespace {
@@ -123,6 +125,9 @@ WorldPresentation::resources_for(Device const &device, std::filesystem::path con
     if (found != model_resources_.end())
         return **found;
 
+    auto const started = std::chrono::steady_clock::now();
+    spdlog::debug("[model] loading asset_root={} path={} body_height={}", asset_root.string(),
+                  config.path.value().empty() ? "<procedural>" : config.path.value(), body.height);
     auto const &configured = config.material.value();
     auto material = configured.material();
     auto const load_texture = [&](std::string const &path,
@@ -147,6 +152,12 @@ WorldPresentation::resources_for(Device const &device, std::filesystem::path con
     material.emissive = load_texture(configured.emissive_texture.value(), TextureColorSpace::Srgb);
     model_resources_.push_back(
         std::make_unique<ModelResources>(device, asset_root, config, body, material));
+    spdlog::debug("[model] ready path={} meshes={} elapsed_ms={}",
+                  config.path.value().empty() ? "<procedural>" : config.path.value(),
+                  model_resources_.back()->model.meshes().size(),
+                  std::chrono::duration_cast<std::chrono::milliseconds>(
+                      std::chrono::steady_clock::now() - started)
+                      .count());
     return *model_resources_.back();
 }
 
@@ -221,6 +232,8 @@ WorldPresentation::WorldPresentation(Device const &device, std::filesystem::path
     update_particles(0);
 
     set_volume(50.0F);
+    spdlog::info("[presentation] ready characters={} model_resources={} draws={}",
+                 character_models_.size(), model_resources_.size(), scene_.draw_count());
 }
 
 void WorldPresentation::sync_character_models()

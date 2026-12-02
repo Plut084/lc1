@@ -11,6 +11,7 @@
 #include "lc1/game/world/interactable.hpp"
 
 #include <rfl/enums.hpp>
+#include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <cmath>
@@ -573,11 +574,16 @@ void Character::take_damage(float amount)
         fail("damage must be finite and nonnegative");
     if (dead() || amount == 0)
         return;
-    health_lost_ += std::min(amount, health());
+    auto const previous_health = health();
+    health_lost_ += std::min(amount, previous_health);
     ++hit_sequence_;
     reaction_time_ = 0;
     attack_elapsed_ = combat::swing_duration;
     attack_sweep_.reset();
+    spdlog::debug("[combat] character={} damage={} health={}/{} hit_sequence={}", id().value,
+                  previous_health - health(), health(), max_health(), hit_sequence_);
+    if (dead())
+        spdlog::info("[character] died id={} name={}", id().value, name());
 }
 
 game::Bag &Character::bag()

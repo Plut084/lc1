@@ -14,12 +14,11 @@ GameSimulation::GameSimulation(Save const &save, std::filesystem::path const &di
       snapshot_(std::make_shared<WorldSnapshot const>(capture_world(world_))),
       previous_snapshot_(snapshot_)
 {
-    spdlog::info("[save] {}: {} factions, {} parties, {} characters, {} equipment, {} weapons",
-                 save.directory().string(), save.factions().size(), save.parties().size(),
-                 save.characters().size(), save.equipments().size(), save.weapons().size());
     for (auto const &[id, _] : world_.players())
         inputs_.emplace(id, PlayerInput{});
     thread_ = std::jthread([this](std::stop_token stop) { run(stop); });
+    spdlog::info("[simulation] started tick_rate={} players={}", tick_rate,
+                 world_.players().size());
 }
 
 GameSimulation::~GameSimulation()
@@ -27,6 +26,7 @@ GameSimulation::~GameSimulation()
     thread_.request_stop();
     wake_.notify_all();
     thread_.join();
+    spdlog::info("[simulation] stopped tick={} failed={}", tick_, static_cast<bool>(failure_));
 }
 
 GameSimulation::Connection::Connection(GameSimulation &simulation, PlayerId id)
@@ -202,6 +202,8 @@ void GameSimulation::run(std::stop_token stop)
                 auto const saved = world_.snapshot();
                 for (auto &request : requests)
                     request.set_value(saved);
+                spdlog::debug("[simulation] save snapshot tick={} requests={} characters={}", tick,
+                              requests.size(), saved.characters.size());
                 requests.clear();
             }
             // Advance the original deadline: a delayed worker catches up without changing

@@ -274,3 +274,20 @@ B 的关闭操作不受 ImGui 普通键盘捕获影响，但文本输入、保�
 Application 在面板实际可见时用独立 Renderer 渲染 512×768 离屏图片，按人物和装备的网格范围自动取景，经 ImGui Vulkan 纹理描述符显示。
 帧槽分别拥有世界与预览的渲染资源；预览图片在同一队列内通过采样读取／附件写入屏障串行复用，
 不会为鼠标旋转调用 device wait-idle。关闭面板停止预览绘制；后端重建时重新注册纹理描述符。
+
+## Runtime logging
+
+沿用 `spdlog` default logger。应用启动时设置 timestamp、level、thread ID，默认 Info；
+通过 `SPDLOG_LEVEL` 调整 level，命令见 [构建指南](../BUILD.md#runtime-logs)。
+thread ID 用于区分主线程的 presentation 与 simulation worker；角色、玩家、队伍记录使用稳定 ID。
+
+Info 记录应用启动、配置来源、存档读写开始与成功摘要、world 装配完成、simulation 启停、
+NPC spawn/remove、死亡、控制权转移、队伍招募与 Follow/Wait 变化。
+读写和装配的 `elapsed_ms` 使用 steady clock；成功摘要只在对应操作完成后输出，不能把开始日志当作成功。
+Debug 提供存档逐对象明细、controller/route 绑定、model cache miss 的加载路径与耗时、伤害、
+被拒绝的控制权转移原因，以及 save snapshot 对应的 tick。
+命令重复且未改变状态时不输出新的 AI order 日志；普通 tick、pose 和输入更新不增加日志。
+已有逐 draw 输出使用 Trace，避免开启 Debug 后淹没 gameplay 事件。
+
+异常继续向既有 UI 或应用边界传播并记录一次：`lc1::Error` 记录 `diagnostic()`，UI 显示 `what()`。
+最外层 fatal 使用 Critical，保留原有 Debug rethrow；不在每一层添加 catch 或重复记录同一异常。

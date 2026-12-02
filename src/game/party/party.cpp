@@ -5,6 +5,7 @@
 #include "lc1/game/character/character.hpp"
 
 #include <algorithm>
+#include <spdlog/spdlog.h>
 
 namespace lc1 {
 
@@ -49,6 +50,7 @@ void Party::change_leader(CharacterLookup const &characters, std::optional<Chara
         if (character.companion_order() != CompanionOrder::None)
             character.ai_controller()->set_order(CompanionOrder::None);
     }
+    auto const previous = leader_;
     leader_ = leader;
     if (!leader_)
         for (auto id : members_) {
@@ -56,6 +58,8 @@ void Party::change_leader(CharacterLookup const &characters, std::optional<Chara
             if (member.companion_order() != CompanionOrder::None)
                 member.ai_controller()->set_order(CompanionOrder::None);
         }
+    spdlog::info("[party] id={} leader changed from={} to={}", keyid_,
+                 previous ? previous->value : 0, leader_ ? leader_->value : 0);
 }
 
 bool Party::has_member(CharacterId character) const
@@ -86,7 +90,12 @@ void Party::command(Character const &commander, Character &member, CompanionOrde
         (order != CompanionOrder::Follow && order != CompanionOrder::Wait))
         fail("character {} cannot command character {} in party {}", commander.id().value,
              member.id().value, keyid_);
+    auto const previous = member.companion_order();
     member.ai_controller()->set_order(order);
+    if (previous != order)
+        spdlog::info("[ai] party={} commander={} character={} order={}", keyid_,
+                     commander.id().value, member.id().value,
+                     order == CompanionOrder::Follow ? "follow" : "wait");
 }
 
 bool Party::can_recruit(Character const &recruiter, Character const &candidate) const
@@ -118,6 +127,9 @@ void Party::recruit(Character &recruiter, Character &candidate)
     // AI recruits follow the new leader; human recruits keep their input controller.
     if (ai)
         ai->set_order(CompanionOrder::Follow);
+    spdlog::info("[party] recruited character={} by={} from_party={} to_party={} control={}",
+                 candidate.id().value, recruiter.id().value, source->keyid(), keyid_,
+                 ai ? "ai-follow" : "player");
 }
 
 } // namespace lc1

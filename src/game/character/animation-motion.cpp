@@ -6,14 +6,14 @@
 #include "lc1/utf8-path.hpp"
 
 #include <rfl/enums.hpp>
-#include <rfl/internal/has_default_val_v.hpp>
 #include <rfl/yaml.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
 
-namespace lc1::motion_config {
+namespace lc1 {
+namespace motion_config {
 
 struct MotionClipConfig {
     std::string clip;
@@ -30,16 +30,8 @@ struct MotionFile {
     std::map<std::string, MotionClipConfig> actions;
 };
 
-} // namespace lc1::motion_config
+} // namespace motion_config
 
-namespace rfl::internal {
-// Both types have DefaultVal members. Skip the trait's view_t deduction, which
-// fails with MSVC 19.5 in reflect-cpp 0.25.0 (fixed upstream in getml/reflect-cpp#794).
-template <> inline constexpr bool has_default_val_v<lc1::motion_config::MotionClipConfig> = true;
-template <> inline constexpr bool has_default_val_v<lc1::motion_config::MotionFile> = true;
-} // namespace rfl::internal
-
-namespace lc1 {
 namespace {
 bool loops(CharacterAnimation clip)
 {

@@ -1,0 +1,30 @@
+From cc49307006abb4b6339be798b4b3d6d5d17bc490
+Subject: Bugfix: Use decltype instead of invoke_result_t; update vcpkg (#794)
+
+
+diff --git a/include/rfl/view_t.hpp b/include/rfl/view_t.hpp
+index c1c7569..0896c10 100644
+--- a/include/rfl/view_t.hpp
++++ b/include/rfl/view_t.hpp
+@@ -2,6 +2,7 @@
+ #define RFL_VIEW_T_HPP_
+
+ #include <type_traits>
++#include <utility>
+
+ #include "Processors.hpp"
+ #include "internal/ptr_named_tuple_t.hpp"
+@@ -10,10 +11,9 @@ namespace rfl {
+
+ /// Generates the named tuple that would be the result of to_view
+ template <class T, class... Ps>
+-using view_t =
+-    std::invoke_result_t<decltype(Processors<Ps...>::template process<
+-                                  T, internal::ptr_named_tuple_t<T>>),
+-                         internal::ptr_named_tuple_t<T>>;
++using view_t = decltype(Processors<Ps...>::template process<
++                          T, internal::ptr_named_tuple_t<T>>(
++    std::declval<internal::ptr_named_tuple_t<T>>()));
+
+ }  // namespace rfl
+

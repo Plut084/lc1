@@ -2,6 +2,8 @@ import os
 
 from conan import ConanFile
 from conan.tools.cmake import CMakeDeps, CMakeToolchain
+from conan.tools.files import copy, load, patch, rmdir
+from conan.tools.scm import Version
 
 
 def build_platform(conanfile):
@@ -110,6 +112,26 @@ class Lc1Recipe(ConanFile):
         CMakeDeps(self).generate()
 
         toolchain = CMakeToolchain(self)
+        reflect_cpp = self.dependencies["reflect-cpp"]
+        if (
+            reflect_cpp.ref.version == "0.25.0"
+            and self.settings.compiler == "msvc"
+            and Version(self.settings.compiler.version) >= "195"
+        ):
+            # The templates are instantiated by consumers. Patch their headers
+            # in the build tree without modifying the shared Conan package.
+            patched = os.path.join(self.generators_folder, "reflect-cpp-patched")
+            headers = os.path.join(patched, "include")
+            rmdir(self, patched)
+            copy(self, "*", src=reflect_cpp.cpp_info.includedirs[0], dst=headers)
+            fix = os.path.join(
+                self.recipe_folder, "third-party", "patches", "reflect-cpp-0.25.0-msvc-view.patch"
+            )
+            patch(self, base_path=patched, patch_string=load(self, fix))
+            toolchain.cache_variables["LC1_REFLECTCPP_INCLUDE_DIR"] = headers
+        else:
+            toolchain.cache_variables["LC1_REFLECTCPP_INCLUDE_DIR"] = ""
+
         # One CMakeUserPresets.json at the repo root includes every platform's
         # generated CMakePresets.json at once, and CMake refuses to read a file whose
         # includes define the same preset name twice:

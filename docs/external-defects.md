@@ -76,3 +76,12 @@ GPU 驱动与工具链的缺陷，以及为它们保留的写法。每条包含�
 - [NVIDIA 论坛：RTX 4060 fragment shader 在 heap index 非 0 时读到错误描述符](https://forums.developer.nvidia.com/t/rtx-4060-fragment-shader-reads-the-wrong-descriptor-for-any-heap-index-other-than-0/383842)
   与 [VK_EXT_descriptor_heap：uniform buffer 读取走全局内存而非常量加载](https://forums.developer.nvidia.com/t/vk-ext-descriptor-heap-uniform-buffer-loads-use-global-memory-loads-instead-of-constant-loads/363494)：
   native descriptor heap 路径上的其他驱动报告，遇到无法解释的 heap 读取结果时可先检索。
+
+## 4. MSVC 19.5：reflect-cpp 0.25.0 实例化 YAML 配置时报 C3539
+
+- 现象：MSVC 19.5 在实例化 `rfl::view_t` 时拒绝将含有推导返回类型的函数传给
+  `std::invoke_result_t`。动画配置和对话目录都触发过此错误。
+- 现有绕行：Conan 将依赖头文件复制到当前构建目录，并回移
+  [上游 #794](https://github.com/getml/reflect-cpp/pull/794) 的 `view_t.hpp` 修复。
+  CMake 让 MSVC 19.5 及更新版本优先使用这份头文件，继续链接 Conan 提供的库。
+- 撤销条件：Conan 依赖升级到包含上游修复的版本后，删除补丁及对应构建逻辑，重跑 MSVC 19.5 的构建和 CPU 测试。

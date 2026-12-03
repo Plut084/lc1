@@ -215,6 +215,11 @@ target_include_directories(lc1_engine
     PRIVATE src
 )
 
+if(LC1_REFLECTCPP_INCLUDE_DIR)
+    # Prefer the patched headers for every consumer of lc1_engine, including tests.
+    target_include_directories(lc1_engine SYSTEM PUBLIC "${LC1_REFLECTCPP_INCLUDE_DIR}")
+endif()
+
 target_link_libraries(lc1_engine PUBLIC
     glfw
     vulkan-headers::vulkan-headers

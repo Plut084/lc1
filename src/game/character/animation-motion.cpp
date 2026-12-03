@@ -13,7 +13,7 @@
 #include <fstream>
 
 namespace lc1 {
-namespace {
+namespace motion_config {
 
 struct MotionClipConfig {
     std::string clip;
@@ -30,6 +30,9 @@ struct MotionFile {
     std::map<std::string, MotionClipConfig> actions;
 };
 
+} // namespace motion_config
+
+namespace {
 bool loops(CharacterAnimation clip)
 {
     return clip == CharacterAnimation::Idle || clip == CharacterAnimation::Walk ||
@@ -50,7 +53,8 @@ std::optional<AnimationMotion> load_animation_motion(ModelConfig const &config,
     std::ifstream stream{path};
     if (!stream)
         fail("cannot open animation motion file {}", path.string());
-    auto const file = rfl::yaml::read<MotionFile, rfl::NoOptionals, rfl::NoExtraFields>(stream);
+    auto const file =
+        rfl::yaml::read<motion_config::MotionFile, rfl::NoOptionals, rfl::NoExtraFields>(stream);
     if (!file)
         fail("cannot read animation motion file {}: {}", path.string(), file.error().what());
     auto const [attack_start, attack_end] = file->attack_window.value();

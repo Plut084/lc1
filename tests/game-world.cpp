@@ -1004,7 +1004,13 @@ void villager_activity(std::filesystem::path const &runtime,
 {
     using lc1::CharacterAnimation;
     constexpr lc1::CharacterId villager_id{12};
-    lc1::GameWorld world{lc1::Save{save_template}, runtime / "dialogs/catalog.yaml",
+    TestSaveSlot save;
+    auto data = lc1::Save{save_template}.data();
+    for (auto &character : data.characters)
+        if (character.keyid != villager_id.value)
+            character.model = lc1::ModelConfig{};
+    lc1::Save::write(save.directory(), data);
+    lc1::GameWorld world{lc1::Save{save.directory()}, runtime / "dialogs/catalog.yaml",
                          runtime / "assets"};
     auto &villager = world.character(villager_id);
     auto const spawn = villager.position();
@@ -1043,7 +1049,6 @@ void villager_activity(std::filesystem::path const &runtime,
     for (auto const clip : {CharacterAnimation::Idle, CharacterAnimation::Walk,
                             CharacterAnimation::Sprint, CharacterAnimation::WalkStart})
         check(seen.test(static_cast<std::size_t>(clip)), "ambient route exercises locomotion");
-    TestSaveSlot save;
     lc1::Save::write(save.directory(), world.snapshot());
     auto const saved_position = villager.position();
     world.load(lc1::Save{save.directory()});
